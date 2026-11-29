@@ -1,10 +1,18 @@
-# Root-only local files
-/.DS_Store
-/.idea/
-/.vscode/
-/.env
-/.env.*
-!/.env.example
+# macOS and local configuration
+.DS_Store
+.env
+.env.*
+!.env.example
 /.claude/
 /PLAN.md
 /REVIEW.md
+
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Editor metadata
+.idea/
+.vscode/

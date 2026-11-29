@@ -23,8 +23,8 @@
 ## 테스트
 
 <!-- 실행한 테스트와 결과, 직접 확인한 방법을 적어 주세요. -->
-- [ ] 프론트엔드 테스트 통과 (`npm --prefix frontend test -- --run`)
-- [ ] 프론트엔드 빌드 확인 (`npm --prefix frontend run build`)
+- [ ] 프론트엔드 테스트 통과 (`npm test -- --run`)
+- [ ] 프론트엔드 빌드 확인 (`npm run build`)
 
 ## 스크린샷
 
