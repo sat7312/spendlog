@@ -2,9 +2,11 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'r
 import {
   api,
   BILLING_TYPES,
+  DEFAULT_GOODS_PRESETS,
   GOODS_TYPES,
   MAX_AMOUNT,
   MAX_NOTE_LENGTH,
+  MAX_PRESET_NAME_LENGTH,
   MIN_DATE,
   seoulToday,
   SPEND_TYPES,
@@ -13,6 +15,7 @@ import {
   type BillingType,
   type EndfieldData,
   type EntryInput,
+  type GoodsPreset,
   type GoodsType,
   type SpendEntry,
   type SpendSection,
@@ -28,14 +31,6 @@ type ShopItem = {
   tag: string;
 };
 
-type GoodsQuickItem = {
-  id: string;
-  type: GoodsType;
-  label: string;
-  name: string;
-  tag: string;
-};
-
 const QUICK_SHOP: readonly ShopItem[] = [
   { id: 'starter', type: 'pack', label: '장비 특가 패키지', name: '장비 특가 패키지', amount: 1200, tag: '1X' },
   { id: 'weapon', type: 'pack', label: '스페셜 무기고', name: '스페셜 무기고 패키지', amount: 18000, tag: 'WPN' },
@@ -44,16 +39,13 @@ const QUICK_SHOP: readonly ShopItem[] = [
   { id: 'truck', type: 'originium', label: '오리지늄 1트럭', name: '오리지늄 1트럭', amount: 93000, tag: 'TRUCK' },
 ];
 
-const QUICK_GOODS: readonly GoodsQuickItem[] = [
-  { id: 'stand', type: 'acrylic', label: '아크릴 스탠드', name: '아크릴 스탠드', tag: 'ACRY' },
-  { id: 'keyring', type: 'acrylic', label: '키링 / 배지', name: '키링', tag: 'KEY' },
-  { id: 'figure', type: 'figure', label: '피규어', name: '피규어', tag: 'FIG' },
-  { id: 'apparel', type: 'apparel', label: '의류 / 잡화', name: '의류·잡화', tag: 'WEAR' },
-  { id: 'artbook', type: 'book', label: '아트북 / 음반', name: '아트북', tag: 'MEDIA' },
-];
-
 const CAP_PRESETS = [50_000, 100_000, 200_000, 300_000];
-const emptyData: EndfieldData = { monthlyCap: null, goodsMonthlyCap: null, entries: [] };
+const emptyData: EndfieldData = {
+  monthlyCap: null,
+  goodsMonthlyCap: null,
+  goodsPresets: DEFAULT_GOODS_PRESETS.map(p => ({ ...p })),
+  entries: [],
+};
 const typeMeta = Object.fromEntries(SPEND_TYPES.map(t => [t.id, t])) as Record<SpendType, (typeof SPEND_TYPES)[number]>;
 
 const won = (value: number) => value.toLocaleString('ko-KR');
@@ -167,9 +159,12 @@ export default function App() {
   const [section, setSection] = useState<SpendSection>('billing');
   const [theme, setTheme] = useState<'light' | 'dark'>(savedTheme);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [modal, setModal] = useState<'entry' | 'cap' | null>(null);
+  const [modal, setModal] = useState<'entry' | 'cap' | 'goods-presets' | null>(null);
   const [editing, setEditing] = useState<SpendEntry | null>(null);
   const [form, setForm] = useState<EntryInput>({ section: 'billing', type: 'pack', name: '', amount: 0, date: seoulToday(), note: '' });
+  const [editingPreset, setEditingPreset] = useState<GoodsPreset | null>(null);
+  const [presetForm, setPresetForm] = useState<{ type: GoodsType; name: string; amount: number }>({ type: 'acrylic', name: '', amount: 0 });
+  const presetNameRef = useRef<HTMLInputElement>(null);
   const [capInput, setCapInput] = useState(0);
   const [monthFilter, setMonthFilter] = useState<string | null>(() => monthKey(seoulToday()));
   const [lastMonthPick, setLastMonthPick] = useState<string>(() => monthKey(seoulToday()));
@@ -200,6 +195,10 @@ export default function App() {
     load().catch(e => setLoadError(`데이터를 불러오지 못했습니다. (${errorMessage(e, '요청에 실패했습니다')})`));
     return () => { if (toastTimer.current !== null) window.clearTimeout(toastTimer.current); };
   }, []);
+
+  useEffect(() => {
+    if (modal !== 'goods-presets') resetPresetForm();
+  }, [modal]);
 
   useEffect(() => {
     document.body.dataset.theme = theme;
@@ -390,6 +389,47 @@ export default function App() {
     setError('');
     setCapInput(activeCap ?? 100_000);
     setModal('cap');
+  }
+
+  function resetPresetForm() {
+    setEditingPreset(null);
+    setPresetForm({ type: 'acrylic', name: '', amount: 0 });
+  }
+
+  function openGoodsPresets() {
+    setError('');
+    resetPresetForm();
+    setModal('goods-presets');
+  }
+
+  function startEditPreset(preset: GoodsPreset) {
+    setError('');
+    setEditingPreset(preset);
+    setPresetForm({ type: preset.type, name: preset.name, amount: preset.amount ?? 0 });
+    setTimeout(() => presetNameRef.current?.focus(), 0);
+  }
+
+  async function saveGoodsPreset(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = presetForm.name.trim();
+    if (!trimmed) { setError('빠른 기록 이름을 입력해 주세요'); return; }
+    if (presetForm.amount > MAX_AMOUNT) { setError('금액은 1원부터 10억 원까지 입력해 주세요'); return; }
+    const payload = presetForm.amount > 0
+      ? { type: presetForm.type, name: trimmed, amount: presetForm.amount }
+      : { type: presetForm.type, name: trimmed };
+    if (editingPreset) {
+      const target = editingPreset;
+      if (await run(() => api.updateGoodsPreset(target.id, payload), '빠른 기록을 수정했어요')) resetPresetForm();
+      return;
+    }
+    if (await run(() => api.addGoodsPreset(payload), '빠른 기록을 추가했어요')) resetPresetForm();
+  }
+
+  async function deleteGoodsPreset(preset: GoodsPreset) {
+    if (!window.confirm(`‘${preset.name}’ 빠른 기록 버튼을 삭제하시겠습니까?`)) return;
+    if (await run(() => api.deleteGoodsPreset(preset.id), '빠른 기록을 삭제했어요') && editingPreset?.id === preset.id) {
+      resetPresetForm();
+    }
   }
 
   async function quickLogRoutine(type: 'monthly' | 'pass', name: string, amount: number) {
@@ -683,22 +723,22 @@ export default function App() {
             <div className="store-section">
               <div className="panel-head compact">
                 <h2 className="panel-subtitle">굿즈 빠른 기록</h2>
-                <span className="kicker" aria-hidden="true">QUICK GOODS</span>
+                <button type="button" className="link-btn" onClick={openGoodsPresets} disabled={locked}>편집</button>
               </div>
               <div className="store-grid">
-                {QUICK_GOODS.map(item => (
+                {data.goodsPresets.map(item => (
                   <button
                     key={item.id}
                     type="button"
                     className="store-btn"
                     disabled={locked}
-                    onClick={() => openEntry(null, { section: 'goods', type: item.type, name: item.name, amount: 0 })}
+                    onClick={() => openEntry(null, { section: 'goods', type: item.type, name: item.name, amount: item.amount ?? 0 })}
                   >
                     <span className="store-top">
-                      <span className="store-tag">{item.tag}</span>
-                      <Icon name={typeMeta[item.type].icon} />
+                      <span className="store-tag">{typeMeta[item.type].code}</span>
+                      {item.amount ? <span className="store-price">{money(item.amount)}</span> : <Icon name={typeMeta[item.type].icon} />}
                     </span>
-                    <span className="store-name">{item.label}</span>
+                    <span className="store-name">{item.name}</span>
                   </button>
                 ))}
                 <button type="button" className="store-btn custom" disabled={locked} onClick={() => openEntry()}>
@@ -972,7 +1012,8 @@ export default function App() {
     {toast && <div className="toast" role="status" aria-live="polite">{toast}</div>}
 
     {modal && <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) closeModal(); }}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={modal === 'entry' ? '기록 편집' : '월 한도 설정'}>
+      <div className="modal" role="dialog" aria-modal="true"
+        aria-label={modal === 'entry' ? '기록 편집' : (modal === 'cap' ? '월 한도 설정' : '굿즈 빠른 기록 관리')}>
         {modal === 'entry' ? (
           <form onSubmit={e => void saveEntry(e)}>
             <h2 className="modal-title">{editing ? '기록 수정' : (isFormGoods ? '굿즈 기록 추가' : '결제 기록 추가')}</h2>
@@ -1053,7 +1094,7 @@ export default function App() {
               <button className="btn btn-primary" type="submit" disabled={locked}>저장</button>
             </div>
           </form>
-        ) : (
+        ) : modal === 'cap' ? (
           <form onSubmit={e => void saveCap(e)}>
             <h2 className="modal-title">{isGoods ? '월 굿즈 한도 설정' : '월 과금 한도 설정'}</h2>
             {error && <div className="error-banner modal-error" role="alert">{error}
@@ -1084,6 +1125,71 @@ export default function App() {
               <button className="btn btn-primary" type="submit" disabled={locked}>저장</button>
             </div>
           </form>
+        ) : (
+          <>
+            <h2 className="modal-title">굿즈 빠른 기록 관리</h2>
+            {error && <div className="error-banner modal-error" role="alert">{error}
+              <button type="button" onClick={() => setError('')} aria-label="오류 닫기">×</button></div>}
+
+            {data.goodsPresets.length === 0 ? (
+              <p className="preset-empty">등록된 굿즈 빠른 기록이 없어요. 아래에서 자주 사는 굿즈를 추가해 보세요.</p>
+            ) : (
+              <ul className="preset-list">
+                {data.goodsPresets.map(p => (
+                  <li key={p.id} className={`preset-item ${editingPreset?.id === p.id ? 'editing' : ''}`}>
+                    <span className={`type-badge type-tag-${p.type}`}>{typeMeta[p.type].label}</span>
+                    <span className="preset-item-name">{p.name}</span>
+                    {p.amount !== undefined && <span className="preset-item-amt">{money(p.amount)}</span>}
+                    <button type="button" className="icon-btn preset-action" aria-label={`${p.name} 수정`}
+                      aria-pressed={editingPreset?.id === p.id} onClick={() => startEditPreset(p)} disabled={locked}>
+                      <Icon name="ti-pencil" />
+                    </button>
+                    <button type="button" className="icon-btn del preset-action" aria-label={`${p.name} 삭제`}
+                      onClick={() => void deleteGoodsPreset(p)} disabled={locked}>
+                      <Icon name="ti-trash" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <form className="preset-form" onSubmit={e => void saveGoodsPreset(e)}>
+              <h3 className="preset-form-title">{editingPreset ? `‘${editingPreset.name}’ 수정` : '새 빠른 기록 추가'}</h3>
+              <div className="form-group">
+                <span className="form-label">굿즈 유형 <span className="form-label-code">TYPE</span></span>
+                <div className="type-selector" role="group" aria-label="빠른 기록 유형 선택">
+                  {GOODS_TYPES.map(t => (
+                    <button key={t.id} type="button" className={`type-opt ${presetForm.type === t.id ? 'selected' : ''}`}
+                      aria-pressed={presetForm.type === t.id} onClick={() => setPresetForm(prev => ({ ...prev, type: t.id }))}>
+                      <Icon name={t.icon} /><span>{t.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label className="form-label" htmlFor="preset-name">이름</label>
+                  <input ref={presetNameRef} className="form-input" id="preset-name" maxLength={MAX_PRESET_NAME_LENGTH} required
+                    placeholder="예: 아크릴 스탠드, 포토카드"
+                    value={presetForm.name} onChange={e => setPresetForm(prev => ({ ...prev, name: e.target.value }))} />
+                </div>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="preset-amount">기본 금액 (선택)</label>
+                  <input className="form-input preset-amount-input" id="preset-amount" type="text" inputMode="numeric" autoComplete="off"
+                    placeholder="직접 입력" value={presetForm.amount ? won(presetForm.amount) : ''}
+                    onChange={e => formatNumericInput(e, amount => setPresetForm(prev => ({ ...prev, amount })))} />
+                </div>
+              </div>
+              <div className="modal-actions">
+                {editingPreset ? (
+                  <button className="btn btn-outline" type="button" onClick={() => { resetPresetForm(); setError(''); }}>수정 취소</button>
+                ) : (
+                  <button className="btn btn-outline" type="button" onClick={closeModal}>닫기</button>
+                )}
+                <button className="btn btn-primary" type="submit" disabled={locked}>{editingPreset ? '저장' : '추가'}</button>
+              </div>
+            </form>
+          </>
         )}
       </div>
     </div>}
