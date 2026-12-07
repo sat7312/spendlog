@@ -172,6 +172,7 @@ export default function App() {
   const [form, setForm] = useState<EntryInput>({ section: 'billing', type: 'pack', name: '', amount: 0, date: seoulToday(), note: '' });
   const [capInput, setCapInput] = useState(0);
   const [monthFilter, setMonthFilter] = useState<string | null>(() => monthKey(seoulToday()));
+  const [lastMonthPick, setLastMonthPick] = useState<string>(() => monthKey(seoulToday()));
   const [typeFilter, setTypeFilter] = useState<SpendType | 'all'>('all');
   const [query, setQuery] = useState('');
   const [toast, setToast] = useState('');
@@ -287,6 +288,39 @@ export default function App() {
   const trimmedQuery = query.trim();
   const isSearching = trimmedQuery !== '';
   const latestEntryMonth = sectionEntries[0] ? monthKey(sectionEntries[0].date) : null;
+  const activeYear = monthFilter ? Number(monthFilter.slice(0, 4)) : currentYear;
+  const yearMonthTotals: Record<string, number> = {};
+  if (monthFilter !== null) {
+    for (const entry of sectionEntries) {
+      if (Number(entry.date.slice(0, 4)) === activeYear) {
+        const key = monthKey(entry.date);
+        yearMonthTotals[key] = (yearMonthTotals[key] ?? 0) + entry.amount;
+      }
+    }
+  }
+
+  const selectMonth = (month: string) => {
+    setMonthFilter(month);
+    setLastMonthPick(month);
+  };
+
+  const pickMonth = (month: string | null) => {
+    if (month === null) setMonthFilter(null);
+    else selectMonth(month);
+  };
+
+  const shiftYear = (diff: number) => {
+    if (!monthFilter) return;
+    const nextYear = activeYear + diff;
+    if (nextYear < 2000 || nextYear > currentYear) return;
+    const latestInYear = sectionEntries.find(e => Number(e.date.slice(0, 4)) === nextYear);
+    if (latestInYear) {
+      selectMonth(monthKey(latestInYear.date));
+      return;
+    }
+    const sameMonth = `${nextYear}-${monthFilter.slice(5, 7)}`;
+    selectMonth(sameMonth > thisMonth ? thisMonth : sameMonth);
+  };
   const filteredEntries = sectionEntries.filter(e => {
     if (!isSearching && monthFilter && monthKey(e.date) !== monthFilter) return false;
     if (typeFilter !== 'all' && e.type !== typeFilter) return false;
@@ -363,7 +397,7 @@ export default function App() {
       () => api.addEntry({ section: 'billing', type, name, amount, date: now }),
       `${name} ${money(amount)}을 기록했어요`,
     )) {
-      if (monthFilter !== null && monthFilter !== thisMonth) setMonthFilter(thisMonth);
+      if (monthFilter !== null && monthFilter !== thisMonth) selectMonth(thisMonth);
     }
   }
 
@@ -390,7 +424,7 @@ export default function App() {
       : (payload.section === 'goods' ? '굿즈 기록을 추가했어요' : '결제 기록을 추가했어요');
     if (await run(() => editing ? api.updateEntry(editing.id, payload) : api.addEntry(payload), toastMsg)) {
       if (movedSection) { setSection(payload.section); setTypeFilter('all'); }
-      if (monthFilter && monthFilter !== monthKey(payload.date)) setMonthFilter(monthKey(payload.date));
+      if (monthFilter && monthFilter !== monthKey(payload.date)) selectMonth(monthKey(payload.date));
       if (!movedSection && typeFilter !== 'all' && typeFilter !== payload.type) setTypeFilter('all');
       if (trimmedQuery && !`${payload.name} ${payload.note ?? ''}`.toLowerCase().includes(trimmedQuery.toLowerCase())) {
         setQuery('');
@@ -764,7 +798,7 @@ export default function App() {
               ? <button type="button" className="link-btn" onClick={() => setMonthFilter(null)}>전체 기간 보기</button>
               : <span className="panel-hint">막대를 눌러 월별 필터</span>}
           </div>
-          <MonthlyTrend entries={sectionEntries} activeMonth={monthFilter} monthlyCap={activeCap} onPick={setMonthFilter} />
+          <MonthlyTrend entries={sectionEntries} activeMonth={monthFilter} monthlyCap={activeCap} onPick={pickMonth} />
         </section>
 
         {/* 우측 하단: 섹션별 기록 로그 */}
@@ -787,43 +821,78 @@ export default function App() {
             </div>
           </div>
 
-          <div className="month-nav" aria-label="월별 기록 선택">
-            <div className="month-stepper">
-              <button
-                type="button"
-                className="icon-btn month-step-btn"
-                aria-label="이전 달"
-                disabled={monthFilter !== null && monthFilter <= '2000-01'}
-                onClick={() => setMonthFilter(prev => prev ? shiftMonth(prev, -1) : shiftMonth(thisMonth, -1))}
-              >
-                <Icon name="ti-chevron-left" />
-              </button>
-              <span className="month-current">
-                {monthFilter ? formatMonthHeading(monthFilter) : '전체 기간'}
-              </span>
-              <button
-                type="button"
-                className="icon-btn month-step-btn"
-                aria-label="다음 달"
-                disabled={monthFilter === null || monthFilter >= thisMonth}
-                onClick={() => setMonthFilter(prev => prev ? shiftMonth(prev, 1) : thisMonth)}
-              >
-                <Icon name="ti-chevron-right" />
-              </button>
-            </div>
-            <div className="month-nav-actions">
-              {monthFilter !== thisMonth && (
-                <button type="button" className="month-chip" onClick={() => setMonthFilter(thisMonth)}>이번 달</button>
+          <div className="period-controls" aria-label="기간 선택">
+            <div className="period-head">
+              <div className="period-tabs" role="group" aria-label="조회 기준">
+                <button
+                  type="button"
+                  className={`period-tab ${monthFilter !== null ? 'active' : ''}`}
+                  aria-pressed={monthFilter !== null}
+                  onClick={() => setMonthFilter(lastMonthPick)}
+                >
+                  월별
+                </button>
+                <button
+                  type="button"
+                  className={`period-tab ${monthFilter === null ? 'active' : ''}`}
+                  aria-pressed={monthFilter === null}
+                  onClick={() => setMonthFilter(null)}
+                >
+                  전체 기간
+                </button>
+              </div>
+
+              {monthFilter !== null && (
+                <div className="year-stepper">
+                  <button
+                    type="button"
+                    className="icon-btn month-step-btn"
+                    aria-label="이전 연도"
+                    disabled={activeYear <= 2000}
+                    onClick={() => shiftYear(-1)}
+                  >
+                    <Icon name="ti-chevron-left" />
+                  </button>
+                  <span className="year-current">{activeYear}년</span>
+                  <button
+                    type="button"
+                    className="icon-btn month-step-btn"
+                    aria-label="다음 연도"
+                    disabled={activeYear >= currentYear}
+                    onClick={() => shiftYear(1)}
+                  >
+                    <Icon name="ti-chevron-right" />
+                  </button>
+                </div>
               )}
-              <button
-                type="button"
-                className={`month-chip ${monthFilter === null ? 'active' : ''}`}
-                aria-pressed={monthFilter === null}
-                onClick={() => setMonthFilter(prev => prev === null ? thisMonth : null)}
-              >
-                전체 기간
-              </button>
             </div>
+
+            {monthFilter !== null && (
+              <div className="month-grid" role="group" aria-label={`${activeYear}년 월 선택`}>
+                {Array.from({ length: 12 }, (_, idx) => {
+                  const mon = idx + 1;
+                  const key = `${activeYear}-${String(mon).padStart(2, '0')}`;
+                  const amt = yearMonthTotals[key] ?? 0;
+                  const isFuture = key > thisMonth;
+                  const isSelected = monthFilter === key;
+                  const isNow = key === thisMonth;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`month-cell ${isSelected ? 'active' : ''} ${amt > 0 ? 'has-data' : ''} ${isNow ? 'is-now' : ''}`}
+                      disabled={isFuture}
+                      aria-pressed={isSelected}
+                      aria-label={`${activeYear}년 ${mon}월${amt > 0 ? ` ${money(amt)}` : ''}`}
+                      onClick={() => selectMonth(key)}
+                    >
+                      <span className="month-cell-num">{mon}월</span>
+                      <span className="month-cell-amt">{amt > 0 ? shortWon(amt) : '-'}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="log-toolbar">
@@ -861,7 +930,7 @@ export default function App() {
                 ) : (monthFilter && sectionEntries.length > 0 ? (
                   <>
                     {latestEntryMonth && latestEntryMonth !== monthFilter && (
-                      <button type="button" className="btn btn-outline" onClick={() => setMonthFilter(latestEntryMonth)}>
+                      <button type="button" className="btn btn-outline" onClick={() => selectMonth(latestEntryMonth)}>
                         {formatMonthHeading(latestEntryMonth)} 보기
                       </button>
                     )}
@@ -882,7 +951,7 @@ export default function App() {
                     <button
                       type="button"
                       className="log-group-title"
-                      onClick={() => { setMonthFilter(group.month); setQuery(''); }}
+                      onClick={() => { selectMonth(group.month); setQuery(''); }}
                     >
                       <span>{formatMonthHeading(group.month)}</span>
                       <span className="log-group-count">{group.entries.length}건</span>
