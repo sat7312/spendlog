@@ -304,6 +304,147 @@ describe('App form formatting, bounds, empty bars, and lock consistency', () => 
   });
 });
 
+describe('App all-categories view, search, calendar navigation, and save feedback', () => {
+  const cat2 = { id: 'c2', name: '취미', icon: 'ti-palette' };
+
+  it('defaults to all-categories view for multiple categories, shows month sum, and orders same-day newest first', async () => {
+    const values = stubStorage();
+    values.set(STORAGE_KEY, JSON.stringify({
+      version: 1,
+      categories: [category, cat2],
+      records: [
+        { id: 'r1', category: 'c1', name: '오전 구매', amount: 10000, date: today },
+        { id: 'r2', category: 'c2', name: '오후 구매', amount: 25000, date: today },
+      ],
+    }));
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: '지금까지 쓴 돈' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /전체/ }).getAttribute('aria-current')).toBe('page');
+    // 카테고리별 비중 헤더에 월 총합 표시
+    const shareSection = screen.getByLabelText('카테고리별 비중');
+    expect(within(shareSection).getByText('35,000원')).toBeTruthy();
+
+    // 같은 날짜에서는 나중에 추가된 기록이 먼저 표시되고, 전체 보기에서는 카테고리명이 함께 표시됩니다.
+    const items = Array.from(document.querySelectorAll('.tx-item'));
+    expect(items.map(el => el.getAttribute('aria-label'))).toEqual(['오후 구매 수정', '오전 구매 수정']);
+    expect(items[0].textContent).toContain('취미');
+    expect(items[1].textContent).toContain('게임');
+
+    // 전체 보기에서 기록 추가를 열면 첫 번째 카테고리가 기본 선택됩니다.
+    fireEvent.click(screen.getAllByRole('button', { name: '기록 추가' })[0]);
+    expect((within(screen.getByRole('dialog')).getByLabelText('카테고리') as HTMLSelectElement).value).toBe('c1');
+  });
+
+  it('shows year consistently across calendar, share, and ledger, and returns via 이번 달 button', async () => {
+    const prevYear = Number(today.slice(0, 4)) - 1;
+    const prevYearDate = `${prevYear}-12-15`;
+    const values = stubStorage();
+    values.set(STORAGE_KEY, JSON.stringify({
+      version: 1,
+      categories: [category],
+      records: [
+        record,
+        { id: 'r-old', category: 'c1', name: '작년 게임', amount: 40000, date: prevYearDate },
+      ],
+    }));
+    render(<App />);
+    await screen.findByRole('button', { name: '스팀 수정' });
+
+    // 이번 달에는 '이번 달' 복귀 버튼이 없고, 지출이 있으므로 범례가 표시됩니다.
+    expect(screen.queryByRole('button', { name: '이번 달' })).toBeNull();
+    expect(document.querySelector('.cal-legend')).toBeTruthy();
+
+    // 작년 12월까지 이동 (최대 12회 이전 달 클릭)
+    const targetMonth = `${prevYear}-12`;
+    let guard = 0;
+    while (!document.querySelector('.cal-title')?.textContent?.includes(`${prevYear}년 12월`) && guard < 15) {
+      fireEvent.click(screen.getByRole('button', { name: '이전 달' }));
+      guard++;
+    }
+    expect(targetMonth).toBe(`${prevYear}-12`);
+    expect(document.querySelector('.cal-title')?.textContent).toBe(`${prevYear}년 12월`);
+    expect(screen.getByText(`${prevYear}년 12월 카테고리별 비중`)).toBeTruthy();
+    expect(document.querySelector('.ledger-label')?.textContent).toContain(`${prevYear}년 12월 전체`);
+
+    // '이번 달' 버튼으로 즉시 복귀
+    fireEvent.click(screen.getByRole('button', { name: '이번 달' }));
+    expect(screen.queryByRole('button', { name: '이번 달' })).toBeNull();
+    expect(await screen.findByRole('button', { name: '스팀 수정' })).toBeTruthy();
+  });
+
+  it('syncs month/category view and shows toast feedback after saving a record', async () => {
+    const values = stubStorage();
+    values.set(STORAGE_KEY, JSON.stringify({
+      version: 1,
+      categories: [category, cat2],
+      records: [record],
+    }));
+    render(<App />);
+    await screen.findByRole('button', { name: '스팀 수정' });
+
+    // 게임 카테고리로 전환한 뒤 이전 달로 이동해 오늘 날짜 기록 추가 → 이번 달로 자동 이동 + 토스트
+    fireEvent.click(screen.getByRole('button', { name: /^게임 / }));
+    fireEvent.click(screen.getByRole('button', { name: '이전 달' }));
+    expect(screen.getByRole('button', { name: '이번 달' })).toBeTruthy();
+
+    fireEvent.click(screen.getAllByRole('button', { name: '기록 추가' })[0]);
+    fireEvent.change(screen.getByLabelText('금액 (원)'), { target: { value: '15000' } });
+    fireEvent.change(screen.getByLabelText('항목명'), { target: { value: '신작 DLC' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+
+    expect(await screen.findByRole('status')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('기록을 추가했어요');
+    expect(screen.queryByRole('button', { name: '이번 달' })).toBeNull();
+    expect(await screen.findByRole('button', { name: '신작 DLC 수정' })).toBeTruthy();
+
+    // 기록을 취미 카테고리로 이동 → 해당 카테고리로 전환 + 이동 안내 토스트
+    fireEvent.click(screen.getByRole('button', { name: '신작 DLC 수정' }));
+    fireEvent.change(within(screen.getByRole('dialog')).getByLabelText('카테고리'), { target: { value: 'c2' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('‘취미’ 카테고리로 이동했어요'));
+    expect(screen.getByRole('heading', { name: '지금까지 취미에 쓴 돈' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '신작 DLC 수정' })).toBeTruthy();
+  });
+
+  it('searches across all months and shows backup restore CTA on first-use screen', async () => {
+    const values = stubStorage();
+    // 1) 초기 빈 화면에 '백업 불러오기' 버튼 노출 확인
+    render(<App />);
+    await waitFor(() => expect(document.querySelector('.first-use')).toBeTruthy());
+    expect(screen.getByRole('button', { name: '카테고리 만들기' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '백업 불러오기' })).toBeTruthy();
+
+    cleanup();
+
+    // 2) 이전 달 기록 포함 검색 동작 확인
+    const prevYear = Number(today.slice(0, 4)) - 1;
+    values.set(STORAGE_KEY, JSON.stringify({
+      version: 1,
+      categories: [category],
+      records: [
+        record,
+        { id: 'r-old', category: 'c1', name: '젤다의 전설', amount: 64800, date: `${prevYear}-05-10` },
+      ],
+    }));
+    render(<App />);
+    await screen.findByRole('button', { name: '스팀 수정' });
+
+    const searchInput = screen.getByLabelText('항목명 검색');
+    fireEvent.change(searchInput, { target: { value: '젤다' } });
+    expect(document.querySelector('.ledger-label')?.textContent).toContain('‘젤다’ 검색 결과');
+    expect(screen.getByRole('button', { name: '젤다의 전설 수정' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '스팀 수정' })).toBeNull();
+
+    // 없는 검색어 → 빈 상태 & 검색 초기화 버튼
+    fireEvent.change(searchInput, { target: { value: '없는항목' } });
+    expect(screen.getByText('‘없는항목’에 맞는 기록이 없어요.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '검색 초기화' }));
+    expect(screen.getByRole('button', { name: '스팀 수정' })).toBeTruthy();
+  });
+});
+
 describe('App theme without storage', () => {
   it('renders with the default theme and still toggles', async () => {
     const blocked = () => { throw new DOMException('storage blocked', 'SecurityError'); };

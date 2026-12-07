@@ -3,6 +3,7 @@ import { api, MAX_AMOUNT, MIN_DATE, type Category, type ExpenseRecord, type Reco
 
 const icons = ['ti-device-gamepad-2', 'ti-palette', 'ti-plane', 'ti-music', 'ti-book', 'ti-camera',
   'ti-run', 'ti-trophy', 'ti-pizza', 'ti-shirt', 'ti-ball-football', 'ti-headphones'];
+const ALL = '__all__';
 const emptyData: SpendlogData = { categories: [], records: [] };
 const won = (value: number) => value.toLocaleString('ko-KR');
 const money = (value: number) => `${won(value)}원`;
@@ -31,6 +32,18 @@ const shiftMonth = (key: string, diff: number) => {
   return d.toISOString().slice(0, 7);
 };
 const weekday = (date: string) => '일월화수목금토'[new Date(`${date}T00:00:00Z`).getUTCDay()];
+const formatMonthLabel = (month: string, currentYear: number) => {
+  const year = Number(month.slice(0, 4)), mon = Number(month.slice(5, 7));
+  return year !== currentYear ? `${year}년 ${mon}월` : `${mon}월`;
+};
+const formatDayLabel = (date: string, currentYear: number) => {
+  const year = Number(date.slice(0, 4)), mon = Number(date.slice(5, 7)), d = Number(date.slice(8));
+  return `${year !== currentYear ? `${year}년 ` : ''}${mon}월 ${d}일 ${weekday(date)}요일`;
+};
+const formatShortDate = (date: string, currentYear: number) => {
+  const year = Number(date.slice(0, 4)), mon = Number(date.slice(5, 7)), d = Number(date.slice(8));
+  return year !== currentYear ? `${String(year).slice(2)}.${mon}.${d}` : `${mon}.${d}`;
+};
 
 // 최근 12개월 중 첫 기록이 있는 달부터 이번 달까지 보여 줍니다(최소 6개월).
 // 달력에서 보고 있는 달을 진하게 칠하고, 막대를 누르면 달력이 그 달로 넘어갑니다.
@@ -77,19 +90,25 @@ function Calendar({ records, month, day, onMonth, onDay }: {
   onMonth: (month: string) => void; onDay: (day: string | null) => void;
 }) {
   const today = seoulToday();
+  const currentMonth = monthKey(today);
+  const currentYear = Number(today.slice(0, 4));
   const year = Number(month.slice(0, 4)), mon = Number(month.slice(5, 7));
   const lead = new Date(Date.UTC(year, mon - 1, 1)).getUTCDay();
   const days = new Date(Date.UTC(year, mon, 0)).getUTCDate();
   const totals: Record<string, number> = {};
   records.forEach(r => { if (monthKey(r.date) === month) totals[r.date] = (totals[r.date] ?? 0) + r.amount; });
+  const hasSpend = Object.keys(totals).length > 0;
   const max = Math.max(...Object.values(totals), 1);
   const level = (value: number) => value ? Math.min(4, Math.ceil((value / max) * 4)) : 0;
   return <section className="calendar" aria-label={`${year}년 ${mon}월 달력`}>
     <div className="cal-head">
       <button className="icon-btn" onClick={() => onMonth(shiftMonth(month, -1))} aria-label="이전 달"><Icon name="ti-chevron-left" /></button>
-      <span className="cal-title">{year !== Number(today.slice(0, 4)) && `${year}년 `}{mon}월</span>
+      <div className="cal-title-group">
+        <span className="cal-title">{formatMonthLabel(month, currentYear)}</span>
+        {month !== currentMonth && <button className="cal-today-btn" onClick={() => onMonth(currentMonth)}>이번 달</button>}
+      </div>
       <button className="icon-btn" onClick={() => onMonth(shiftMonth(month, 1))} aria-label="다음 달"
-        disabled={month >= monthKey(today)}><Icon name="ti-chevron-right" /></button>
+        disabled={month >= currentMonth}><Icon name="ti-chevron-right" /></button>
     </div>
     <div className="cal-grid">
       {[...'일월화수목금토'].map(w => <span className="cal-week" key={w}>{w}</span>)}
@@ -105,6 +124,14 @@ function Calendar({ records, month, day, onMonth, onDay }: {
         </button>;
       })}
     </div>
+    {hasSpend && <div className="cal-legend" aria-hidden="true">
+      <span>적음</span>
+      <span className="cal-swatch lv1" />
+      <span className="cal-swatch lv2" />
+      <span className="cal-swatch lv3" />
+      <span className="cal-swatch lv4" />
+      <span>많음</span>
+    </div>}
   </section>;
 }
 
@@ -112,12 +139,16 @@ function Calendar({ records, month, day, onMonth, onDay }: {
 function CategoryShare({ categories, records, month, selected, onPick }: {
   categories: Category[]; records: ExpenseRecord[]; month: string; selected: string; onPick: (id: string) => void;
 }) {
+  const currentYear = Number(seoulToday().slice(0, 4));
   const rows = categories.map(c => ({
     c, value: records.filter(r => r.category === c.id && monthKey(r.date) === month).reduce((sum, r) => sum + r.amount, 0),
   })).sort((a, b) => b.value - a.value);
   const sum = rows.reduce((acc, row) => acc + row.value, 0);
   return <section className="share" aria-label="카테고리별 비중">
-    <h2 className="bars-caption">{Number(month.slice(5, 7))}월 카테고리별 비중</h2>
+    <div className="share-head">
+      <h2 className="bars-caption">{formatMonthLabel(month, currentYear)} 카테고리별 비중</h2>
+      {sum > 0 && <span className="share-total">{money(sum)}</span>}
+    </div>
     {sum === 0 ? <p className="share-empty">이 달엔 기록이 없어요.</p>
       : <ul>{rows.map(({ c, value }) => <li key={c.id}>
         <button className={`share-row ${c.id === selected ? 'active' : ''}`} onClick={() => onPick(c.id)}
@@ -145,6 +176,9 @@ export default function App() {
   const catNameRef = useRef<HTMLInputElement>(null);
   const [viewMonth, setViewMonth] = useState(() => monthKey(seoulToday()));
   const [day, setDay] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [toast, setToast] = useState('');
+  const toastTimer = useRef<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   // 화면의 데이터가 저장된 데이터와 다를 수 있을 때의 안내입니다. 비어 있지 않으면 다시 불러올 때까지 변경과 백업을 막습니다.
@@ -152,16 +186,54 @@ export default function App() {
   const locked = busy || loadError !== '';
   const fileRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const chipsRef = useRef<HTMLElement>(null);
+  const [chipsScroll, setChipsScroll] = useState({ left: false, right: false });
+
+  const showToast = (message: string) => {
+    setToast(message);
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => { setToast(''); toastTimer.current = null; }, 2800);
+  };
+
+  const updateChipsScroll = () => {
+    const el = chipsRef.current;
+    if (!el) return;
+    setChipsScroll({
+      left: el.scrollLeft > 4,
+      right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4,
+    });
+  };
+
+  const scrollChips = (delta: number) => {
+    const el = chipsRef.current;
+    if (!el) return;
+    if (typeof el.scrollBy === 'function') el.scrollBy({ left: delta, behavior: 'smooth' });
+    else el.scrollLeft += delta;
+  };
 
   const load = async () => {
     const next = await api.data();
     setData(next);
-    setSelected(current => next.categories.some(c => c.id === current) ? current : next.categories[0]?.id ?? '');
+    setSelected(current => {
+      if (current === ALL) return next.categories.length > 1 ? ALL : next.categories[0]?.id ?? '';
+      if (next.categories.some(c => c.id === current)) return current;
+      if (next.categories.length > 1) return ALL;
+      return next.categories[0]?.id ?? '';
+    });
   };
 
   useEffect(() => {
     load().catch(e => setLoadError(`데이터를 불러오지 못했습니다. (${errorMessage(e, '요청에 실패했습니다')})`));
+    return () => { if (toastTimer.current !== null) window.clearTimeout(toastTimer.current); };
   }, []);
+  useEffect(() => {
+    updateChipsScroll();
+    window.addEventListener('resize', updateChipsScroll);
+    const el = chipsRef.current;
+    const ro = typeof ResizeObserver !== 'undefined' && el ? new ResizeObserver(updateChipsScroll) : null;
+    if (ro && el) ro.observe(el);
+    return () => { window.removeEventListener('resize', updateChipsScroll); ro?.disconnect(); };
+  }, [data.categories.length]);
   // 카테고리 관리 창을 닫으면 수정 중이던 내용은 버리고 추가 모드로 돌아갑니다.
   useEffect(() => { if (modal !== 'categories') resetCategoryForm(); }, [modal]);
   useEffect(() => {
@@ -179,12 +251,15 @@ export default function App() {
   // 변경 요청이 성공하면 true를 돌려줍니다. 이후 목록 갱신만 실패하면 변경은 완료된 것으로 처리하고
   // 다시 불러오기 안내를 띄웁니다. 변경 요청은 자동으로 다시 보내지 않습니다.
   // 안내와 다시 불러오기 버튼이 창에 가려지지 않도록 열린 창은 닫습니다.
-  const run = async (action: () => Promise<unknown>) => {
+  const run = async (action: () => Promise<unknown>, successToast?: string) => {
     if (locked) return false;
     setBusy(true); setError('');
     try { await action(); }
     catch (e) { setError(errorMessage(e, '요청에 실패했습니다')); setBusy(false); return false; }
-    try { await load(); }
+    try {
+      await load();
+      if (successToast) showToast(successToast);
+    }
     catch (e) {
       setLoadError(`변경 사항은 반영되었지만 목록을 새로 불러오지 못했습니다. (${errorMessage(e, '요청에 실패했습니다')})`);
       setModal(null);
@@ -201,32 +276,46 @@ export default function App() {
     finally { setBusy(false); }
   };
 
-  const category = data.categories.find(c => c.id === selected);
-  const records = data.records.filter(r => r.category === selected).sort((a, b) => b.date.localeCompare(a.date));
+  const isAll = selected === ALL && data.categories.length > 1;
+  const category = isAll ? null : data.categories.find(c => c.id === selected) ?? null;
+  const hasView = isAll || category !== null;
+  const categoryById = new Map(data.categories.map(c => [c.id, c]));
+  // 같은 날짜의 기록은 최근 추가한 항목이 위에 오도록 정렬합니다.
+  const records = data.records
+    .map((record, index) => ({ record, index }))
+    .filter(({ record }) => isAll || record.category === selected)
+    .sort((a, b) => b.record.date.localeCompare(a.record.date) || b.index - a.index)
+    .map(({ record }) => record);
   const total = records.reduce((sum, r) => sum + r.amount, 0);
+  const grandTotal = data.records.reduce((sum, r) => sum + r.amount, 0);
   const categoryTotals = data.records.reduce<Record<string, number>>((acc, r) => {
     acc[r.category] = (acc[r.category] ?? 0) + r.amount;
     return acc;
   }, {});
-  const thisMonth = monthKey(seoulToday());
+  const now = seoulToday();
+  const currentYear = Number(now.slice(0, 4));
+  const thisMonth = monthKey(now);
   const currentRecords = records.filter(r => monthKey(r.date) === thisMonth);
   const currentTotal = currentRecords.reduce((sum, r) => sum + r.amount, 0);
   const lastMonth = shiftMonth(thisMonth, -1);
   const lastTotal = records.filter(r => monthKey(r.date) === lastMonth).reduce((sum, r) => sum + r.amount, 0);
   const diff = currentTotal - lastTotal;
   const diffText = diff === 0 ? '지난달과 같아요' : `지난달보다 ${money(Math.abs(diff))} ${diff > 0 ? '더' : '덜'}`;
-  const now = seoulToday();
   const recentMonths = Array.from({ length: 6 }, (_, i) => {
     const d = new Date(Date.UTC(Number(now.slice(0, 4)), Number(now.slice(5, 7)) - 1 - i, 1));
     return d.toISOString().slice(0, 7);
   });
   const average = Math.round(records.filter(r => recentMonths.includes(monthKey(r.date)))
     .reduce((sum, r) => sum + r.amount, 0) / 6);
+  const trimmedQuery = query.trim();
+  const isSearching = trimmedQuery !== '';
   const monthRecords = records.filter(r => monthKey(r.date) === viewMonth);
-  const shownRecords = day ? monthRecords.filter(r => r.date === day) : monthRecords;
+  const shownRecords = isSearching
+    ? records.filter(r => r.name.toLowerCase().includes(trimmedQuery.toLowerCase()))
+    : (day ? monthRecords.filter(r => r.date === day) : monthRecords);
   const shownTotal = shownRecords.reduce((sum, r) => sum + r.amount, 0);
-  const shownLabel = day ? `${Number(day.slice(5, 7))}월 ${Number(day.slice(8))}일 ${weekday(day)}요일`
-    : `${Number(viewMonth.slice(5, 7))}월 전체`;
+  const shownLabel = isSearching ? `‘${trimmedQuery}’ 검색 결과`
+    : (day ? formatDayLabel(day, currentYear) : `${formatMonthLabel(viewMonth, currentYear)} 전체`);
 
   const pickMonth = (month: string) => { setViewMonth(month); setDay(null); };
   const pickCategory = (id: string) => { setSelected(id); setDay(null); };
@@ -237,8 +326,9 @@ export default function App() {
   function openRecord(record: ExpenseRecord | null = null) {
     setError('');
     setEditing(record);
+    const defaultCategory = isAll ? (data.categories[0]?.id ?? '') : selected;
     setForm(record ? { category: record.category, name: record.name, amount: record.amount, date: record.date }
-      : { category: selected, name: '', amount: 0, date: day ?? seoulToday() });
+      : { category: defaultCategory, name: '', amount: 0, date: day ?? seoulToday() });
     setModal('record');
   }
 
@@ -271,13 +361,25 @@ export default function App() {
     if (form.amount > MAX_AMOUNT) {
       setError('금액은 1원부터 10억 원까지 입력해 주세요'); return;
     }
+    const savedMonth = monthKey(form.date);
+    const movedCategory = !isAll && form.category !== selected;
+    const targetCatName = categoryById.get(form.category)?.name;
+    const toastMsg = editing
+      ? (movedCategory && targetCatName ? `‘${targetCatName}’ 카테고리로 이동했어요` : '기록을 수정했어요')
+      : '기록을 추가했어요';
     if (await run(() => editing ? api.updateRecord(editing.id, { ...form, name: form.name.trim() })
-      : api.addRecord({ ...form, name: form.name.trim() }))) closeModal();
+      : api.addRecord({ ...form, name: form.name.trim() }), toastMsg)) {
+      if (movedCategory) setSelected(form.category);
+      if (savedMonth !== viewMonth) { setViewMonth(savedMonth); setDay(null); }
+      else if (day && day !== form.date) setDay(null);
+      if (trimmedQuery && !form.name.trim().toLowerCase().includes(trimmedQuery.toLowerCase())) setQuery('');
+      closeModal();
+    }
   }
 
   async function deleteRecord(record: ExpenseRecord) {
     if (!window.confirm('이 기록을 삭제하시겠습니까?')) return;
-    if (await run(() => api.deleteRecord(record.id))) closeModal();
+    if (await run(() => api.deleteRecord(record.id), '기록을 삭제했어요')) closeModal();
   }
 
   function resetCategoryForm() { setEditingCat(null); setCatName(''); setCatIcon(icons[0]); }
@@ -294,11 +396,11 @@ export default function App() {
     if (!catName.trim()) { setError('카테고리 이름을 입력해 주세요'); return; }
     if (editingCat) {
       const target = editingCat;
-      if (await run(() => api.updateCategory(target.id, catName.trim(), catIcon))) resetCategoryForm();
+      if (await run(() => api.updateCategory(target.id, catName.trim(), catIcon), '카테고리를 수정했어요')) resetCategoryForm();
       return;
     }
     let created: Category | undefined;
-    if (await run(async () => { created = await api.addCategory(catName.trim(), catIcon); })) {
+    if (await run(async () => { created = await api.addCategory(catName.trim(), catIcon); }, '카테고리를 추가했어요')) {
       resetCategoryForm();
       if (created) setSelected(created.id);
       closeModal();
@@ -309,7 +411,7 @@ export default function App() {
     const count = data.records.filter(r => r.category === item.id).length;
     if (!window.confirm(count ? `이 카테고리의 기록 ${count}건도 함께 삭제됩니다. 계속하시겠습니까?`
       : '이 카테고리를 삭제하시겠습니까?')) return;
-    if (await run(() => api.deleteCategory(item.id)) && editingCat?.id === item.id) resetCategoryForm();
+    if (await run(() => api.deleteCategory(item.id), '카테고리를 삭제했어요') && editingCat?.id === item.id) resetCategoryForm();
   }
 
   function exportData() {
@@ -327,7 +429,7 @@ export default function App() {
       if (!parsed || typeof parsed !== 'object' || !('categories' in parsed) || !('records' in parsed)
         || !Array.isArray(parsed.categories) || !Array.isArray(parsed.records)) throw new Error('올바른 백업 파일이 아닙니다');
       if (!window.confirm('현재 데이터가 백업 파일의 데이터로 교체됩니다. 계속하시겠습니까?')) return;
-      if (await run(() => api.restore(parsed as SpendlogData))) setModal(null);
+      if (await run(() => api.restore(parsed as SpendlogData), '백업 데이터를 복원했어요')) setModal(null);
     } catch (e) { setError(e instanceof Error ? e.message : '파일을 읽지 못했습니다'); }
     finally { if (fileRef.current) fileRef.current.value = ''; }
   }
@@ -360,17 +462,27 @@ export default function App() {
       {loadError && <div className="error-banner" role="alert">{loadError}
         <button className="error-action" onClick={() => void reload()} disabled={busy}>다시 불러오기</button></div>}
       {!modal && error && <div className="error-banner" role="alert">{error}<button type="button" onClick={() => setError('')} aria-label="오류 닫기">×</button></div>}
-      {data.categories.length > 0 && <nav className="chips" aria-label="카테고리">
-        {data.categories.map(c => <button key={c.id} className={`chip ${selected === c.id ? 'active' : ''}`}
-          aria-current={selected === c.id ? 'page' : undefined} onClick={() => pickCategory(c.id)}>
-          <span className="chip-head"><Icon name={c.icon} /><span className="chip-name">{c.name}</span></span>
-          <span className="chip-total">{money(categoryTotals[c.id] ?? 0)}</span></button>)}
-        <button className="chip chip-add" onClick={openCategories} disabled={locked} aria-label="카테고리 추가"><Icon name="ti-plus" /></button>
-      </nav>}
-      {category ? <div className="layout"><div className="overview">
+      {data.categories.length > 0 && <div className={`chips-wrap ${chipsScroll.left ? 'has-left' : ''} ${chipsScroll.right ? 'has-right' : ''}`}>
+        {chipsScroll.left && <button className="chips-scroll-btn left" type="button" onClick={() => scrollChips(-240)} aria-label="이전 카테고리 보기">
+          <Icon name="ti-chevron-left" /></button>}
+        <nav className="chips" ref={chipsRef} onScroll={updateChipsScroll} aria-label="카테고리">
+          {data.categories.length > 1 && <button className={`chip ${isAll ? 'active' : ''}`}
+            aria-current={isAll ? 'page' : undefined} onClick={() => pickCategory(ALL)}>
+            <span className="chip-head"><Icon name="ti-layout-grid" /><span className="chip-name">전체</span></span>
+            <span className="chip-total">{money(grandTotal)}</span></button>}
+          {data.categories.map(c => <button key={c.id} className={`chip ${selected === c.id ? 'active' : ''}`}
+            aria-current={selected === c.id ? 'page' : undefined} onClick={() => pickCategory(c.id)}>
+            <span className="chip-head"><Icon name={c.icon} /><span className="chip-name">{c.name}</span></span>
+            <span className="chip-total">{money(categoryTotals[c.id] ?? 0)}</span></button>)}
+          <button className="chip chip-add" onClick={openCategories} disabled={locked} aria-label="카테고리 추가"><Icon name="ti-plus" /></button>
+        </nav>
+        {chipsScroll.right && <button className="chips-scroll-btn right" type="button" onClick={() => scrollChips(240)} aria-label="다음 카테고리 보기">
+          <Icon name="ti-chevron-right" /></button>}
+      </div>}
+      {hasView ? <div className="layout"><div className="overview">
         <section className="hero">
           <div className="hero-head">
-            <h1 className="hero-title">지금까지 {category.name}에 쓴 돈</h1>
+            <h1 className="hero-title">{isAll ? '지금까지 쓴 돈' : `지금까지 ${category!.name}에 쓴 돈`}</h1>
             <button className="btn btn-primary add-btn" onClick={() => openRecord()} disabled={locked}><Icon name="ti-plus" />기록 추가</button>
           </div>
           <p className="hero-total"><span className="hero-num">{won(total)}</span><span className="hero-unit">원</span></p>
@@ -382,34 +494,57 @@ export default function App() {
         </section>
 
         <MonthBars records={records} active={viewMonth} onPick={pickMonth} />
-        <CategoryShare categories={data.categories} records={data.records} month={viewMonth} selected={selected} onPick={pickCategory} />
+        <CategoryShare categories={data.categories} records={data.records} month={viewMonth} selected={isAll ? '' : selected} onPick={pickCategory} />
       </div>
 
       <div className="detail">
         <Calendar records={records} month={viewMonth} day={day} onMonth={pickMonth} onDay={setDay} />
 
         <section className="ledger" aria-label="기록 내역">
+          {records.length > 0 && <div className="ledger-search">
+            <Icon name="ti-search" />
+            <input type="search" value={query} onChange={e => setQuery(e.target.value)}
+              placeholder="항목명 검색" aria-label="항목명 검색" />
+            {query && <button type="button" className="ledger-search-clear" onClick={() => setQuery('')} aria-label="검색어 지우기">×</button>}
+          </div>}
           <div className="ledger-head">
             <span className="ledger-label">{shownLabel}<span className="month-count">{shownRecords.length}건</span></span>
-            {day && <button className="ledger-clear" onClick={() => setDay(null)}>월 전체 보기</button>}
+            {!isSearching && day && <button className="ledger-clear" onClick={() => setDay(null)}>월 전체 보기</button>}
             <span className="month-total">{money(shownTotal)}</span>
           </div>
           {!shownRecords.length ? <div className="empty-state">
-            <p>{records.length ? (day ? '이날은 기록이 없어요.' : '이 달엔 기록이 없어요.') : '아직 기록이 없어요. 첫 지출을 적어 보세요.'}</p>
-            <button className="btn btn-outline" onClick={() => openRecord()} disabled={locked}><Icon name="ti-plus" />기록 추가</button></div>
-            : <ul className="month-items">{shownRecords.map(record => <li key={record.id}>
-              <button className="tx-item" onClick={() => openRecord(record)} aria-label={`${record.name} 수정`}>
-                <span className="tx-date"><span className="tx-day">{Number(record.date.slice(8))}</span>{weekday(record.date)}</span>
-                <span className="tx-name">{record.name}</span>
-                <span className="tx-amount">{money(record.amount)}</span>
-              </button>
-            </li>)}</ul>}
+            <p>{isSearching ? `‘${trimmedQuery}’에 맞는 기록이 없어요.`
+              : (records.length ? (day ? '이날은 기록이 없어요.' : '이 달엔 기록이 없어요.') : '아직 기록이 없어요. 첫 지출을 적어 보세요.')}</p>
+            {isSearching
+              ? <button className="btn btn-outline" onClick={() => setQuery('')}>검색 초기화</button>
+              : <button className="btn btn-outline" onClick={() => openRecord()} disabled={locked}><Icon name="ti-plus" />기록 추가</button>}</div>
+            : <ul className="month-items">{shownRecords.map(record => {
+              const recCat = isAll ? categoryById.get(record.category) : undefined;
+              return <li key={record.id}>
+                <button className={`tx-item ${isSearching ? 'searching' : ''}`} onClick={() => openRecord(record)} aria-label={`${record.name} 수정`}>
+                  <span className="tx-date">
+                    <span className="tx-day">{isSearching ? formatShortDate(record.date, currentYear) : Number(record.date.slice(8))}</span>
+                    {weekday(record.date)}
+                  </span>
+                  <span className="tx-main">
+                    <span className="tx-name">{record.name}</span>
+                    {recCat && <span className="tx-cat"><Icon name={recCat.icon} />{recCat.name}</span>}
+                  </span>
+                  <span className="tx-amount">{money(record.amount)}</span>
+                </button>
+              </li>;
+            })}</ul>}
         </section>
       </div></div> : <div className="empty-state first-use">
         <p className="first-use-title">무엇에 쓰는 돈을 기록할까요?</p>
         <p>게임, 여행, 책처럼 카테고리를 하나 만들면 시작됩니다.</p>
-        <button className="btn btn-primary" onClick={openCategories} disabled={locked}><Icon name="ti-plus" />카테고리 만들기</button></div>}
+        <div className="first-use-actions">
+          <button className="btn btn-primary" onClick={openCategories} disabled={locked}><Icon name="ti-plus" />카테고리 만들기</button>
+          <button className="btn btn-outline" onClick={() => fileRef.current?.click()} disabled={locked}><Icon name="ti-upload" />백업 불러오기</button>
+        </div></div>}
     </main>
+
+    {toast && <div className="toast" role="status" aria-live="polite">{toast}</div>}
 
     {modal && <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) closeModal(); }}>
       <div className="modal" role="dialog" aria-modal="true" aria-label={modal === 'record' ? '기록 편집' : '카테고리 관리'}>
