@@ -1,8 +1,40 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { api, MAX_AMOUNT, MIN_DATE, type Category, type ExpenseRecord, type RecordInput, type SpendlogData } from './api';
+import { api, ICONS, MAX_AMOUNT, MIN_DATE, type Category, type ExpenseRecord, type RecordInput, type SpendlogData } from './api';
 
-const icons = ['ti-device-gamepad-2', 'ti-palette', 'ti-plane', 'ti-music', 'ti-book', 'ti-camera',
-  'ti-run', 'ti-trophy', 'ti-pizza', 'ti-shirt', 'ti-ball-football', 'ti-headphones'];
+const iconLabels: Record<string, string> = {
+  'ti-calendar': '월정액·달력',
+  'ti-ticket': '통행증·패스',
+  'ti-package': '패키지',
+  'ti-diamond': '오리지늄·보석',
+  'ti-sword': '무기고·장비',
+  'ti-sparkles': '헤드헌팅·픽업',
+  'ti-device-gamepad-2': '게임',
+  'ti-palette': '커스텀·스킨',
+  'ti-plane': '여행',
+  'ti-music': '음악',
+  'ti-book': '도서',
+  'ti-camera': '카메라',
+  'ti-run': '활동',
+  'ti-trophy': '업적·이벤트',
+  'ti-pizza': '식비',
+  'ti-shirt': '의상·코디',
+  'ti-ball-football': '스포츠',
+  'ti-headphones': '오디오',
+};
+const endfieldCategories: Category[] = [
+  { id: 'monthly', name: '월정액', icon: 'ti-calendar' },
+  { id: 'pass', name: '프로토콜 통행증', icon: 'ti-ticket' },
+  { id: 'pack', name: '패키지', icon: 'ti-package' },
+  { id: 'originium', name: '오리지늄 충전', icon: 'ti-diamond' },
+];
+type ShopPreset = { label: string; name: string; amount: number; keywords: string[] };
+const shopPresets: ShopPreset[] = [
+  { label: '월정액', name: '월정액', amount: 5900, keywords: ['월정액', '월간'] },
+  { label: '통행증', name: '프로토콜 통행증', amount: 12000, keywords: ['통행증', '패스'] },
+  { label: '장비 특가', name: '장비 특가 패키지', amount: 1200, keywords: ['패키지', '조합', '무기'] },
+  { label: '헤드헌팅 조합', name: '헤드헌팅 조합', amount: 20000, keywords: ['패키지', '조합', '헤드헌팅'] },
+  { label: '오리지늄 1트럭', name: '오리지늄 1트럭', amount: 93000, keywords: ['오리지늄', '충전', '트럭'] },
+];
 const ALL = '__all__';
 const emptyData: SpendlogData = { categories: [], records: [] };
 const won = (value: number) => value.toLocaleString('ko-KR');
@@ -69,7 +101,7 @@ function MonthBars({ records, active, onPick }: { records: ExpenseRecord[]; acti
   }, [active, shown.length]);
 
   return <figure className="bars" aria-label="월별 지출">
-    <figcaption className="bars-caption">월별 지출</figcaption>
+    <figcaption className="section-head"><span className="bars-caption">월별 지출</span><span className="section-code">MONTHLY</span></figcaption>
     <div className="bars-plot" ref={plotRef}>
       {shown.map(({ key, value }) => <button className={`bar ${key === active ? 'current' : ''} ${value === 0 ? 'empty' : ''}`} key={key}
         onClick={() => onPick(key)} aria-pressed={key === active}
@@ -171,7 +203,7 @@ export default function App() {
   const [editing, setEditing] = useState<ExpenseRecord | null>(null);
   const [form, setForm] = useState<RecordInput>({ category: '', name: '', amount: 0, date: seoulToday() });
   const [catName, setCatName] = useState('');
-  const [catIcon, setCatIcon] = useState(icons[0]);
+  const [catIcon, setCatIcon] = useState<string>(ICONS[0]);
   const [editingCat, setEditingCat] = useState<Category | null>(null);
   const catNameRef = useRef<HTMLInputElement>(null);
   const [viewMonth, setViewMonth] = useState(() => monthKey(seoulToday()));
@@ -278,6 +310,7 @@ export default function App() {
 
   const isAll = selected === ALL && data.categories.length > 1;
   const category = isAll ? null : data.categories.find(c => c.id === selected) ?? null;
+  const categoryIndex = category ? data.categories.findIndex(c => c.id === category.id) : -1;
   const hasView = isAll || category !== null;
   const categoryById = new Map(data.categories.map(c => [c.id, c]));
   // 같은 날짜의 기록은 최근 추가한 항목이 위에 오도록 정렬합니다.
@@ -332,6 +365,20 @@ export default function App() {
     setModal('record');
   }
 
+  function applyShopPreset(preset: ShopPreset) {
+    const matched = data.categories.find(c => preset.keywords.some(k => c.name.toLowerCase().includes(k.toLowerCase())));
+    setForm(prev => ({
+      ...prev,
+      name: preset.name,
+      amount: preset.amount,
+      category: matched?.id ?? prev.category,
+    }));
+  }
+
+  async function applyEndfieldPreset() {
+    await run(() => api.restore({ categories: endfieldCategories, records: [] }), '엔드필드 기본 카테고리를 준비했어요');
+  }
+
   function handleAmountChange(event: ChangeEvent<HTMLInputElement>) {
     const input = event.target;
     const raw = input.value;
@@ -382,7 +429,7 @@ export default function App() {
     if (await run(() => api.deleteRecord(record.id), '기록을 삭제했어요')) closeModal();
   }
 
-  function resetCategoryForm() { setEditingCat(null); setCatName(''); setCatIcon(icons[0]); }
+  function resetCategoryForm() { setEditingCat(null); setCatName(''); setCatIcon(ICONS[0]); }
 
   function startEditCategory(item: Category) {
     setError('');
@@ -439,7 +486,12 @@ export default function App() {
   return <div id="app">
     <header className="topbar">
       <div className="topbar-row">
-        <div className="wordmark">SpendLog</div>
+        <div className="wordmark">
+          <span className="wordmark-mark" aria-hidden="true" />
+          <span className="wordmark-brand">ENDFIELD</span>
+          <span className="wordmark-sep" aria-hidden="true">//</span>
+          <span className="wordmark-sub">SPENDLOG</span>
+        </div>
         <div className="topbar-tools">
           <button className="icon-btn" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
             aria-label={theme === 'light' ? '다크 모드로 전환' : '라이트 모드로 전환'}>
@@ -468,11 +520,17 @@ export default function App() {
         <nav className="chips" ref={chipsRef} onScroll={updateChipsScroll} aria-label="카테고리">
           {data.categories.length > 1 && <button className={`chip ${isAll ? 'active' : ''}`}
             aria-current={isAll ? 'page' : undefined} onClick={() => pickCategory(ALL)}>
-            <span className="chip-head"><Icon name="ti-layout-grid" /><span className="chip-name">전체</span></span>
+            <span className="chip-top">
+              <span className="chip-head"><Icon name="ti-layout-grid" /><span className="chip-name">전체</span></span>
+              <span className="chip-idx" aria-hidden="true">ALL</span>
+            </span>
             <span className="chip-total">{money(grandTotal)}</span></button>}
-          {data.categories.map(c => <button key={c.id} className={`chip ${selected === c.id ? 'active' : ''}`}
+          {data.categories.map((c, idx) => <button key={c.id} className={`chip ${selected === c.id ? 'active' : ''}`}
             aria-current={selected === c.id ? 'page' : undefined} onClick={() => pickCategory(c.id)}>
-            <span className="chip-head"><Icon name={c.icon} /><span className="chip-name">{c.name}</span></span>
+            <span className="chip-top">
+              <span className="chip-head"><Icon name={c.icon} /><span className="chip-name">{c.name}</span></span>
+              <span className="chip-idx" aria-hidden="true">{String(idx + 1).padStart(2, '0')}</span>
+            </span>
             <span className="chip-total">{money(categoryTotals[c.id] ?? 0)}</span></button>)}
           <button className="chip chip-add" onClick={openCategories} disabled={locked} aria-label="카테고리 추가"><Icon name="ti-plus" /></button>
         </nav>
@@ -482,7 +540,10 @@ export default function App() {
       {hasView ? <div className="layout"><div className="overview">
         <section className="hero">
           <div className="hero-head">
-            <h1 className="hero-title">{isAll ? '지금까지 쓴 돈' : `지금까지 ${category!.name}에 쓴 돈`}</h1>
+            <div className="hero-title-group">
+              <span className="hero-kicker" aria-hidden="true">{isAll ? 'AIC LOG // ALL SECTORS' : `SECTOR ${String(categoryIndex + 1).padStart(2, '0')} // LOG`}</span>
+              <h1 className="hero-title">{isAll ? '지금까지 쓴 돈' : `지금까지 ${category!.name}에 쓴 돈`}</h1>
+            </div>
             <button className="btn btn-primary add-btn" onClick={() => openRecord()} disabled={locked}><Icon name="ti-plus" />기록 추가</button>
           </div>
           <p className="hero-total"><span className="hero-num">{won(total)}</span><span className="hero-unit">원</span></p>
@@ -504,7 +565,7 @@ export default function App() {
           {records.length > 0 && <div className="ledger-search">
             <Icon name="ti-search" />
             <input type="search" value={query} onChange={e => setQuery(e.target.value)}
-              placeholder="항목명 검색" aria-label="항목명 검색" />
+              placeholder="결제 항목명 검색" aria-label="항목명 검색" />
             {query && <button type="button" className="ledger-search-clear" onClick={() => setQuery('')} aria-label="검색어 지우기">×</button>}
           </div>}
           <div className="ledger-head">
@@ -536,10 +597,12 @@ export default function App() {
             })}</ul>}
         </section>
       </div></div> : <div className="empty-state first-use">
-        <p className="first-use-title">무엇에 쓰는 돈을 기록할까요?</p>
-        <p>게임, 여행, 책처럼 카테고리를 하나 만들면 시작됩니다.</p>
+        <span className="hero-kicker" aria-hidden="true">ENDFIELD // EXPENSE TERMINAL</span>
+        <p className="first-use-title">엔드필드 과금 기록을 시작할까요?</p>
+        <p>월정액·프로토콜 통행증·패키지·오리지늄 충전 내역을 한눈에 관리합니다.</p>
         <div className="first-use-actions">
-          <button className="btn btn-primary" onClick={openCategories} disabled={locked}><Icon name="ti-plus" />카테고리 만들기</button>
+          <button className="btn btn-primary" onClick={() => void applyEndfieldPreset()} disabled={locked}><Icon name="ti-sparkles" />엔드필드 기본 세트로 시작</button>
+          <button className="btn btn-outline" onClick={openCategories} disabled={locked}><Icon name="ti-plus" />카테고리 만들기</button>
           <button className="btn btn-outline" onClick={() => fileRef.current?.click()} disabled={locked}><Icon name="ti-upload" />백업 불러오기</button>
         </div></div>}
     </main>
@@ -551,12 +614,23 @@ export default function App() {
         {modal === 'record' ? <form onSubmit={e => void saveRecord(e)}>
           <h2 className="modal-title">{editing ? '기록 수정' : '기록 추가'}</h2>
           {error && <div className="error-banner modal-error" role="alert">{error}<button type="button" onClick={() => setError('')} aria-label="오류 닫기">×</button></div>}
+          {!editing && <div className="form-group">
+            <span className="form-label">빠른 선택 <span className="form-label-code">SHOP PRESET</span></span>
+            <div className="preset-grid">
+              {shopPresets.map(preset => <button key={preset.name} type="button"
+                className={`preset-btn ${form.name === preset.name && form.amount === preset.amount ? 'active' : ''}`}
+                onClick={() => applyShopPreset(preset)}>
+                <span className="preset-name">{preset.label}</span>
+                <span className="preset-price">{money(preset.amount)}</span>
+              </button>)}
+            </div>
+          </div>}
           <div className="form-group"><label className="form-label" htmlFor="record-amount">금액 (원)</label>
             <input className="form-input form-amount" id="record-amount" type="text" inputMode="numeric" autoComplete="off"
               required placeholder="0" autoFocus={!editing} value={form.amount ? won(form.amount) : ''}
               onChange={handleAmountChange} /></div>
           <div className="form-group"><label className="form-label" htmlFor="record-name">항목명</label>
-            <input className="form-input" id="record-name" maxLength={120} required placeholder="예: 스팀 게임 구매"
+            <input className="form-input" id="record-name" maxLength={120} required placeholder="예: 월정액, 프로토콜 통행증, 오리지늄 1트럭"
               value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></div>
           <div className="form-row">
             <div className="form-group"><label className="form-label" htmlFor="record-category">카테고리</label>
@@ -584,11 +658,11 @@ export default function App() {
             <h3 className="category-form-title">{editingCat ? `‘${editingCat.name}’ 수정` : '새 카테고리'}</h3>
             {editingCat && <p className="category-form-note">이름과 아이콘만 바뀌고 기록은 그대로 남아요.</p>}
             <div className="form-group"><label className="form-label" htmlFor="category-name">이름</label>
-              <input ref={catNameRef} className="form-input" id="category-name" maxLength={120} required placeholder="예: 여행, 음식"
+              <input ref={catNameRef} className="form-input" id="category-name" maxLength={120} required placeholder="예: 월정액, 패키지, 무기고"
                 value={catName} onChange={e => setCatName(e.target.value)} /></div>
             <div className="form-group"><span className="form-label">아이콘</span><div className="icon-grid">
-              {icons.map(icon => <button className={`icon-opt ${catIcon === icon ? 'selected' : ''}`} key={icon}
-                type="button" aria-label={icon} aria-pressed={catIcon === icon} onClick={() => setCatIcon(icon)}><Icon name={icon} /></button>)}
+              {ICONS.map(icon => <button className={`icon-opt ${catIcon === icon ? 'selected' : ''}`} key={icon}
+                type="button" aria-label={iconLabels[icon] ?? icon} aria-pressed={catIcon === icon} onClick={() => setCatIcon(icon)}><Icon name={icon} /></button>)}
             </div></div>
             <div className="modal-actions">{editingCat
               ? <button className="btn btn-outline" type="button" onClick={() => { resetCategoryForm(); setError(''); }}>수정 취소</button>

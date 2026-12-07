@@ -15,8 +15,11 @@ export class ApiError extends Error {
 // 가계부 데이터는 이 키 하나에 { version, categories, records } 형태로 저장합니다.
 export const STORAGE_KEY = 'spendlog_data';
 const VERSION = 1;
-const ICONS = ['ti-device-gamepad-2', 'ti-palette', 'ti-plane', 'ti-music', 'ti-book', 'ti-camera',
-  'ti-run', 'ti-trophy', 'ti-pizza', 'ti-shirt', 'ti-ball-football', 'ti-headphones'];
+export const ICONS: readonly string[] = [
+  'ti-calendar', 'ti-ticket', 'ti-package', 'ti-diamond', 'ti-sword', 'ti-sparkles',
+  'ti-device-gamepad-2', 'ti-palette', 'ti-plane', 'ti-music', 'ti-book', 'ti-camera',
+  'ti-run', 'ti-trophy', 'ti-pizza', 'ti-shirt', 'ti-ball-football', 'ti-headphones',
+];
 export const MIN_DATE = '2000-01-01';
 export const MAX_AMOUNT = 1_000_000_000;
 const DUPLICATE_CATEGORY_NAME = '이미 있는 카테고리 이름입니다';
