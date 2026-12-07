@@ -5,7 +5,7 @@
   "goodsMonthlyCap": 100000,
   "entries": [
     { "id": "ef-1", "section": "billing", "type": "monthly", "name": "월정액", "amount": 5900, "date": "2026-12-01" },
-    { "id": "ef-2", "section": "billing", "type": "pass", "name": "프로토콜 통행증", "amount": 12000, "date": "2026-12-01" },
+    { "id": "ef-2", "section": "billing", "type": "pass", "name": "패스", "amount": 12000, "date": "2026-12-01" },
     { "id": "ef-3", "section": "billing", "type": "pack", "name": "헤드헌팅 조합", "amount": 20000, "date": "2026-12-04", "note": "픽업 배너" },
     { "id": "ef-4", "section": "billing", "type": "originium", "name": "오리지늄 1트럭", "amount": 93000, "date": "2026-11-22", "note": "초회 보너스" },
     { "id": "ef-5", "section": "goods", "type": "acrylic", "name": "관리자 아크릴 스탠드", "amount": 22000, "date": "2026-12-03", "note": "공식 스토어" },

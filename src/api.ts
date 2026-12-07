@@ -48,7 +48,7 @@ export type TypeMeta<T extends SpendType = SpendType> = {
 
 export const BILLING_TYPES: readonly TypeMeta<BillingType>[] = [
   { id: 'monthly', label: '월정액', code: 'SUB', icon: 'ti-calendar' },
-  { id: 'pass', label: '통행증', code: 'PASS', icon: 'ti-ticket' },
+  { id: 'pass', label: '패스', code: 'PASS', icon: 'ti-ticket' },
   { id: 'pack', label: '패키지', code: 'PACK', icon: 'ti-package' },
   { id: 'originium', label: '오리지늄', code: 'ORIG', icon: 'ti-diamond' },
   { id: 'other', label: '기타', code: 'ETC', icon: 'ti-dots' },
@@ -64,7 +64,7 @@ export const GOODS_TYPES: readonly TypeMeta<GoodsType>[] = [
 
 export const DEFAULT_BILLING_PRESETS: readonly BillingPreset[] = [
   { id: 'bp-monthly', type: 'monthly', name: '월정액', amount: 5900 },
-  { id: 'bp-pass', type: 'pass', name: '프로토콜 통행증', amount: 12000 },
+  { id: 'bp-pass', type: 'pass', name: '패스', amount: 12000 },
   { id: 'bp-starter', type: 'pack', name: '장비 특가 패키지', amount: 1200 },
   { id: 'bp-weapon', type: 'pack', name: '스페셜 무기고 패키지', amount: 18000 },
   { id: 'bp-headhunt', type: 'pack', name: '헤드헌팅 조합', amount: 20000 },
@@ -489,6 +489,26 @@ export const api = {
       ? { ...data, billingPresets: data.billingPresets.filter(p => p.id !== id) }
       : { ...data, goodsPresets: data.goodsPresets.filter(p => p.id !== id) };
     return { next, result: undefined };
+  }),
+  reorderPresets: (section: SpendSection, ids: string[]) => update(data => {
+    const list = section === 'billing' ? data.billingPresets : data.goodsPresets;
+    if (!Array.isArray(ids) || ids.length !== list.length) {
+      throw badRequest('빠른 기록 순서 정보가 올바르지 않습니다');
+    }
+    const byId = new Map<string, QuickPreset>(list.map(p => [p.id, p]));
+    const seen = new Set<string>();
+    const reordered: QuickPreset[] = [];
+    for (const id of ids) {
+      if (typeof id !== 'string' || seen.has(id)) throw badRequest('빠른 기록 순서 정보가 올바르지 않습니다');
+      const item = byId.get(id);
+      if (!item) throw badRequest('빠른 기록 순서 정보가 올바르지 않습니다');
+      seen.add(id);
+      reordered.push(item);
+    }
+    const next = section === 'billing'
+      ? { ...data, billingPresets: reordered as BillingPreset[] }
+      : { ...data, goodsPresets: reordered as GoodsPreset[] };
+    return { next, result: copy(reordered) };
   }),
   setMonthlyCap: (section: SpendSection, cap: number | null) => update(data => {
     const nextCap = monthlyCap(cap);

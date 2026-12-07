@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type TouchEvent as ReactTouchEvent } from 'react';
 import {
   api,
   BILLING_TYPES,
@@ -174,6 +174,8 @@ export default function App() {
   const [form, setForm] = useState<EntryInput>({ section: 'billing', type: 'pack', name: '', amount: 0, date: seoulToday(), note: '' });
   const [editingPreset, setEditingPreset] = useState<QuickPreset | null>(null);
   const [presetForm, setPresetForm] = useState<{ type: SpendType; name: string; amount: number }>({ type: 'pack', name: '', amount: 0 });
+  const [dragPresetId, setDragPresetId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
   const presetNameRef = useRef<HTMLInputElement>(null);
   const [capInput, setCapInput] = useState(0);
   const [periodPrefs, setPeriodPrefs] = useState<PeriodPrefs>(savedPeriodPrefs);
@@ -446,6 +448,82 @@ export default function App() {
     if (await run(() => api.deletePreset(section, preset.id), '빠른 기록을 삭제했어요') && editingPreset?.id === preset.id) {
       resetPresetForm(section);
     }
+  }
+
+  async function movePreset(fromId: string, toId: string) {
+    if (locked || fromId === toId) return;
+    const ids = activePresets.map(p => p.id);
+    const fromIdx = ids.indexOf(fromId);
+    const toIdx = ids.indexOf(toId);
+    if (fromIdx < 0 || toIdx < 0) return;
+    const nextIds = [...ids];
+    const [moved] = nextIds.splice(fromIdx, 1);
+    nextIds.splice(toIdx, 0, moved);
+    await run(() => api.reorderPresets(section, nextIds));
+  }
+
+  function onPresetDragStart(id: string, event: DragEvent) {
+    if (locked) { event.preventDefault(); return; }
+    setDragPresetId(id);
+    setDragOverId(null);
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      try { event.dataTransfer.setData('text/plain', id); } catch { /* 일부 환경 무시 */ }
+    }
+  }
+
+  function onPresetDragOver(id: string, event: DragEvent) {
+    if (locked) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    if (dragPresetId !== id && dragOverId !== id) setDragOverId(id);
+  }
+
+  function onPresetDrop(targetId: string, event: DragEvent) {
+    event.preventDefault();
+    const sourceId = dragPresetId || event.dataTransfer?.getData('text/plain') || '';
+    setDragPresetId(null);
+    setDragOverId(null);
+    if (sourceId && sourceId !== targetId) void movePreset(sourceId, targetId);
+  }
+
+  function onPresetDragEnd() {
+    setDragPresetId(null);
+    setDragOverId(null);
+  }
+
+  function onPresetTouchStart(id: string) {
+    if (locked) return;
+    setDragPresetId(id);
+    setDragOverId(id);
+  }
+
+  function onPresetTouchMove(event: ReactTouchEvent) {
+    if (!dragPresetId || event.touches.length === 0) return;
+    const touch = event.touches[0];
+    const hit = typeof document.elementFromPoint === 'function'
+      ? document.elementFromPoint(touch.clientX, touch.clientY)
+      : null;
+    const target = hit?.closest<HTMLElement>('[data-preset-id]')?.dataset.presetId ?? null;
+    if (target && target !== dragOverId) setDragOverId(target);
+  }
+
+  function onPresetTouchEnd() {
+    const sourceId = dragPresetId;
+    const targetId = dragOverId;
+    setDragPresetId(null);
+    setDragOverId(null);
+    if (sourceId && targetId && sourceId !== targetId) void movePreset(sourceId, targetId);
+  }
+
+  function onPresetHandleKeyDown(id: string, event: ReactKeyboardEvent) {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    const idx = activePresets.findIndex(p => p.id === id);
+    if (idx < 0) return;
+    const nextIdx = event.key === 'ArrowUp' ? idx - 1 : idx + 1;
+    if (nextIdx < 0 || nextIdx >= activePresets.length) return;
+    event.preventDefault();
+    void movePreset(id, activePresets[nextIdx].id);
   }
 
   async function saveEntry(event: FormEvent) {
@@ -740,8 +818,14 @@ export default function App() {
                   <button
                     key={item.id}
                     type="button"
-                    className="store-btn"
+                    data-preset-id={item.id}
+                    draggable={!locked}
+                    className={`store-btn ${dragPresetId === item.id ? 'dragging' : ''} ${dragOverId === item.id ? 'drag-over' : ''}`}
                     disabled={locked}
+                    onDragStart={e => onPresetDragStart(item.id, e)}
+                    onDragOver={e => onPresetDragOver(item.id, e)}
+                    onDrop={e => onPresetDrop(item.id, e)}
+                    onDragEnd={onPresetDragEnd}
                     onClick={() => openEntry(null, { section: 'goods', type: item.type, name: item.name, amount: item.amount ?? 0 })}
                   >
                     <span className="store-top">
@@ -775,8 +859,14 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
-                  className="store-btn"
+                  data-preset-id={item.id}
+                  draggable={!locked}
+                  className={`store-btn ${dragPresetId === item.id ? 'dragging' : ''} ${dragOverId === item.id ? 'drag-over' : ''}`}
                   disabled={locked}
+                  onDragStart={e => onPresetDragStart(item.id, e)}
+                  onDragOver={e => onPresetDragOver(item.id, e)}
+                  onDrop={e => onPresetDrop(item.id, e)}
+                  onDragEnd={onPresetDragEnd}
                   onClick={() => openEntry(null, { section: 'billing', type: item.type, name: item.name, amount: item.amount ?? 0 })}
                 >
                   <span className="store-top">
@@ -1104,23 +1194,47 @@ export default function App() {
             {activePresets.length === 0 ? (
               <p className="preset-empty">등록된 빠른 기록이 없어요. 아래에서 자주 쓰는 항목을 추가해 보세요.</p>
             ) : (
-              <ul className="preset-list">
-                {activePresets.map(p => (
-                  <li key={p.id} className={`preset-item ${editingPreset?.id === p.id ? 'editing' : ''}`}>
-                    <span className={`type-badge type-tag-${p.type}`}>{typeMeta[p.type].label}</span>
-                    <span className="preset-item-name">{p.name}</span>
-                    {p.amount !== undefined && <span className="preset-item-amt">{money(p.amount)}</span>}
-                    <button type="button" className="icon-btn preset-action" aria-label={`${p.name} 수정`}
-                      aria-pressed={editingPreset?.id === p.id} onClick={() => startEditPreset(p)} disabled={locked}>
-                      <Icon name="ti-pencil" />
-                    </button>
-                    <button type="button" className="icon-btn del preset-action" aria-label={`${p.name} 삭제`}
-                      onClick={() => void deletePreset(p)} disabled={locked}>
-                      <Icon name="ti-trash" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              <>
+                <p className="preset-hint">항목을 드래그해서 순서를 바꿀 수 있어요.</p>
+                <ul className="preset-list">
+                  {activePresets.map(p => (
+                    <li
+                      key={p.id}
+                      data-preset-id={p.id}
+                      draggable={!locked}
+                      className={`preset-item ${editingPreset?.id === p.id ? 'editing' : ''} ${dragPresetId === p.id ? 'dragging' : ''} ${dragOverId === p.id ? 'drag-over' : ''}`}
+                      onDragStart={e => onPresetDragStart(p.id, e)}
+                      onDragOver={e => onPresetDragOver(p.id, e)}
+                      onDrop={e => onPresetDrop(p.id, e)}
+                      onDragEnd={onPresetDragEnd}
+                    >
+                      <span
+                        className="preset-handle"
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`${p.name} 순서 이동`}
+                        onKeyDown={e => onPresetHandleKeyDown(p.id, e)}
+                        onTouchStart={() => onPresetTouchStart(p.id)}
+                        onTouchMove={onPresetTouchMove}
+                        onTouchEnd={onPresetTouchEnd}
+                      >
+                        <Icon name="ti-grip-vertical" />
+                      </span>
+                      <span className={`type-badge type-tag-${p.type}`}>{typeMeta[p.type].label}</span>
+                      <span className="preset-item-name">{p.name}</span>
+                      {p.amount !== undefined && <span className="preset-item-amt">{money(p.amount)}</span>}
+                      <button type="button" className="icon-btn preset-action" aria-label={`${p.name} 수정`}
+                        aria-pressed={editingPreset?.id === p.id} onClick={() => startEditPreset(p)} disabled={locked}>
+                        <Icon name="ti-pencil" />
+                      </button>
+                      <button type="button" className="icon-btn del preset-action" aria-label={`${p.name} 삭제`}
+                        onClick={() => void deletePreset(p)} disabled={locked}>
+                        <Icon name="ti-trash" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
             )}
 
             <form className="preset-form" onSubmit={e => void savePreset(e)}>

@@ -127,6 +127,17 @@ describe('reading, writing, and CRUD', () => {
     await expect(api.addPreset('billing', { type: 'acrylic', name: '잘못된 유형' })).rejects.toThrow('지원하지 않는 결제 유형입니다');
   });
 
+  it('reorders presets and rejects invalid id permutations', async () => {
+    const initialIds = DEFAULT_GOODS_PRESETS.map(p => p.id);
+    const reversed = [...initialIds].reverse();
+    const reordered = await api.reorderPresets('goods', reversed);
+    expect(reordered.map(p => p.id)).toEqual(reversed);
+    expect((await api.data()).goodsPresets.map(p => p.id)).toEqual(reversed);
+
+    await expect(api.reorderPresets('goods', [initialIds[0]])).rejects.toThrow('빠른 기록 순서 정보가 올바르지 않습니다');
+    await expect(api.reorderPresets('goods', [...initialIds.slice(1), 'unknown'])).rejects.toThrow('빠른 기록 순서 정보가 올바르지 않습니다');
+  });
+
   it('automatically classifies pre-split stored entries without section field', async () => {
     storage.values.set(STORAGE_KEY, JSON.stringify({
       version: 1,
