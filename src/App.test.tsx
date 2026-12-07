@@ -445,6 +445,39 @@ describe('App all-categories view, search, calendar navigation, and save feedbac
   });
 });
 
+describe('Endfield presets and quick shop entry', () => {
+  it('initializes the 4 Endfield categories in one click and applies shop presets in the record modal', async () => {
+    const values = stubStorage();
+    render(<App />);
+    await waitFor(() => expect(document.querySelector('.first-use')).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: '엔드필드 기본 세트로 시작' }));
+    expect(await screen.findByRole('heading', { name: '지금까지 쓴 돈' })).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('엔드필드 기본 카테고리를 준비했어요');
+
+    const saved = JSON.parse(values.get(STORAGE_KEY)!);
+    expect(saved.categories.map((c: { name: string }) => c.name)).toEqual(['월정액', '프로토콜 통행증', '패키지', '오리지늄 충전']);
+
+    // 기록 추가 모달에서 '오리지늄 1트럭' 빠른 선택 시 금액·항목명·카테고리 자동 입력
+    fireEvent.click(screen.getAllByRole('button', { name: '기록 추가' })[0]);
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /오리지늄 1트럭/ }));
+
+    expect((within(dialog).getByLabelText('금액 (원)') as HTMLInputElement).value).toBe('93,000');
+    expect((within(dialog).getByLabelText('항목명') as HTMLInputElement).value).toBe('오리지늄 1트럭');
+    const select = within(dialog).getByLabelText('카테고리') as HTMLSelectElement;
+    expect(select.selectedOptions[0].textContent).toBe('오리지늄 충전');
+
+    // 저장 후 장부에 기록 반영
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    expect(await screen.findByRole('button', { name: '오리지늄 1트럭 수정' })).toBeTruthy();
+
+    // 카테고리 관리에서 한국어 아이콘 aria-label 제공 확인
+    fireEvent.click(screen.getByRole('button', { name: '카테고리 추가' }));
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: '오리지늄·보석' })).toBeTruthy();
+  });
+});
+
 describe('App theme without storage', () => {
   it('renders with the default theme and still toggles', async () => {
     const blocked = () => { throw new DOMException('storage blocked', 'SecurityError'); };
