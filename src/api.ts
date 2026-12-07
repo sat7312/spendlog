@@ -1,6 +1,11 @@
-export type SpendType = 'monthly' | 'pass' | 'pack' | 'originium' | 'other';
+export type SpendSection = 'billing' | 'goods';
+export type BillingType = 'monthly' | 'pass' | 'pack' | 'originium' | 'other';
+export type GoodsType = 'acrylic' | 'figure' | 'apparel' | 'book' | 'goods-other';
+export type SpendType = BillingType | GoodsType;
+
 export type SpendEntry = {
   id: string;
+  section: SpendSection;
   type: SpendType;
   name: string;
   amount: number;
@@ -10,23 +15,43 @@ export type SpendEntry = {
 export type EntryInput = Omit<SpendEntry, 'id'>;
 export type EndfieldData = {
   monthlyCap: number | null;
+  goodsMonthlyCap: number | null;
   entries: SpendEntry[];
 };
 export type EndfieldBackup = {
   app: 'endfield-spendlog';
   version: 1;
   monthlyCap: number | null;
+  goodsMonthlyCap: number | null;
   entries: SpendEntry[];
 };
 
-export const SPEND_TYPES: readonly { id: SpendType; label: string; code: string; icon: string }[] = [
+export type TypeMeta<T extends SpendType = SpendType> = {
+  id: T;
+  label: string;
+  code: string;
+  icon: string;
+};
+
+export const BILLING_TYPES: readonly TypeMeta<BillingType>[] = [
   { id: 'monthly', label: '월정액', code: 'SUB', icon: 'ti-calendar' },
   { id: 'pass', label: '통행증', code: 'PASS', icon: 'ti-ticket' },
   { id: 'pack', label: '패키지', code: 'PACK', icon: 'ti-package' },
   { id: 'originium', label: '오리지늄', code: 'ORIG', icon: 'ti-diamond' },
   { id: 'other', label: '기타', code: 'ETC', icon: 'ti-dots' },
 ];
-const VALID_TYPES = new Set<string>(SPEND_TYPES.map(t => t.id));
+
+export const GOODS_TYPES: readonly TypeMeta<GoodsType>[] = [
+  { id: 'acrylic', label: '아크릴·키링', code: 'ACRY', icon: 'ti-sparkles' },
+  { id: 'figure', label: '피규어', code: 'FIG', icon: 'ti-trophy' },
+  { id: 'apparel', label: '의류·잡화', code: 'WEAR', icon: 'ti-shirt' },
+  { id: 'book', label: '도서·음반', code: 'MEDIA', icon: 'ti-book' },
+  { id: 'goods-other', label: '기타 굿즈', code: 'ETC', icon: 'ti-dots' },
+];
+
+export const SPEND_TYPES: readonly TypeMeta[] = [...BILLING_TYPES, ...GOODS_TYPES];
+const BILLING_TYPE_SET = new Set<string>(BILLING_TYPES.map(t => t.id));
+const GOODS_TYPE_SET = new Set<string>(GOODS_TYPES.map(t => t.id));
 
 export const STORAGE_KEY = 'endfield_spendlog';
 export const BACKUP_APP = 'endfield-spendlog';
@@ -96,9 +121,49 @@ function optionalNote(value: unknown): string | undefined {
   return trimmed;
 }
 
-function spendType(value: unknown): SpendType {
-  if (typeof value !== 'string' || !VALID_TYPES.has(value)) throw badRequest('지원하지 않는 결제 유형입니다');
+function spendSection(value: unknown): SpendSection {
+  if (value !== 'billing' && value !== 'goods') throw badRequest('지원하지 않는 분류입니다');
+  return value;
+}
+
+function spendTypeFor(section: SpendSection, value: unknown): SpendType {
+  const valid = section === 'billing' ? BILLING_TYPE_SET : GOODS_TYPE_SET;
+  if (typeof value !== 'string' || !valid.has(value)) throw badRequest('지원하지 않는 결제 유형입니다');
   return value as SpendType;
+}
+
+/** section 필드가 없던 기존 endfield_spendlog 기록에서 굿즈 항목을 자동 분류합니다. */
+function inferGoodsType(text: string): GoodsType | null {
+  const lower = text.toLowerCase();
+  if (/피규어|figure|넨도|스태츄/.test(lower)) return 'figure';
+  if (/아크릴|키링|스탠드|배지|뱃지|코스터|포토카드|acrylic|keyring/.test(lower)) return 'acrylic';
+  if (/의류|후드|티셔츠|자켓|모자|가방|파우치|장패드|머그|쿠션|담요|인형|apparel/.test(lower)) return 'apparel';
+  if (/아트북|설정집|도서|화보|음반|ost|앨범|lp|cd|포스터/.test(lower)) return 'book';
+  if (/굿즈|goods|팝업|스토어|merch/.test(lower)) return 'goods-other';
+  return null;
+}
+
+function resolveSectionAndType(
+  rawSection: unknown,
+  rawType: unknown,
+  name: string,
+  note: string | undefined,
+): { section: SpendSection; type: SpendType } | null {
+  if (rawSection !== undefined) {
+    if (rawSection !== 'billing' && rawSection !== 'goods') return null;
+    const valid = rawSection === 'billing' ? BILLING_TYPE_SET : GOODS_TYPE_SET;
+    if (typeof rawType !== 'string' || !valid.has(rawType)) return null;
+    return { section: rawSection, type: rawType as SpendType };
+  }
+  if (typeof rawType !== 'string') return null;
+  if (GOODS_TYPE_SET.has(rawType)) return { section: 'goods', type: rawType as GoodsType };
+  if (rawType === 'other') {
+    const inferred = inferGoodsType(`${name} ${note ?? ''}`);
+    if (inferred) return { section: 'goods', type: inferred };
+    return { section: 'billing', type: 'other' };
+  }
+  if (BILLING_TYPE_SET.has(rawType)) return { section: 'billing', type: rawType as BillingType };
+  return null;
 }
 
 function amount(value: unknown): number {
@@ -114,6 +179,10 @@ function monthlyCap(value: unknown): number | null {
     throw badRequest('월 한도는 1원부터 10억 원까지 입력해 주세요');
   }
   return value;
+}
+
+function isValidStoredCap(value: unknown): value is number | null {
+  return value === null || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= MAX_AMOUNT);
 }
 
 function date(value: unknown): string {
@@ -134,35 +203,43 @@ function read(): EndfieldData {
   let raw: string | null;
   try { raw = storage().getItem(STORAGE_KEY); }
   catch (e) { if (e instanceof ApiError) throw e; throw new ApiError(STORAGE_UNAVAILABLE, 503); }
-  if (raw === null) return { monthlyCap: null, entries: [] };
+  if (raw === null) return { monthlyCap: null, goodsMonthlyCap: null, entries: [] };
 
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw corrupted(); }
   if (!isObject(parsed) || parsed.version !== VERSION
-      || !(parsed.monthlyCap === null || (typeof parsed.monthlyCap === 'number' && Number.isSafeInteger(parsed.monthlyCap) && parsed.monthlyCap >= 1 && parsed.monthlyCap <= MAX_AMOUNT))
+      || !isValidStoredCap(parsed.monthlyCap)
+      || (parsed.goodsMonthlyCap !== undefined && !isValidStoredCap(parsed.goodsMonthlyCap))
       || !Array.isArray(parsed.entries)) throw corrupted();
 
   const entries: SpendEntry[] = [];
   const ids = new Set<string>();
   for (const item of parsed.entries) {
     if (!isObject(item) || typeof item.id !== 'string' || item.id === '' || ids.has(item.id)
-        || typeof item.type !== 'string' || !VALID_TYPES.has(item.type)
         || typeof item.name !== 'string' || item.name.trim() === ''
         || typeof item.amount !== 'number' || !Number.isSafeInteger(item.amount) || item.amount < 1 || item.amount > MAX_AMOUNT
         || !isCalendarDate(item.date)) throw corrupted();
     if (item.note !== undefined && (typeof item.note !== 'string' || item.note.length > MAX_NOTE_LENGTH)) throw corrupted();
+    const trimmedNote = item.note?.trim() || undefined;
+    const resolved = resolveSectionAndType(item.section, item.type, item.name, trimmedNote);
+    if (!resolved) throw corrupted();
     ids.add(item.id);
     const entry: SpendEntry = {
       id: item.id,
-      type: item.type as SpendType,
+      section: resolved.section,
+      type: resolved.type,
       name: item.name,
       amount: item.amount,
       date: item.date,
     };
-    if (item.note && item.note.trim()) entry.note = item.note.trim();
+    if (trimmedNote) entry.note = trimmedNote;
     entries.push(entry);
   }
-  return { monthlyCap: parsed.monthlyCap, entries };
+  return {
+    monthlyCap: parsed.monthlyCap,
+    goodsMonthlyCap: parsed.goodsMonthlyCap ?? null,
+    entries,
+  };
 }
 
 /** 전체 데이터를 한 번에 저장합니다. 실패하면 기존 저장값은 그대로 남습니다. */
@@ -170,6 +247,7 @@ function write(data: EndfieldData) {
   const raw = JSON.stringify({
     version: VERSION,
     monthlyCap: data.monthlyCap,
+    goodsMonthlyCap: data.goodsMonthlyCap,
     entries: data.entries,
   });
   try { storage().setItem(STORAGE_KEY, raw); }
@@ -199,9 +277,11 @@ function findEntry(data: EndfieldData, id: string): SpendEntry {
 }
 
 function entryFields(input: EntryInput): Omit<SpendEntry, 'id'> {
+  const section = spendSection(input?.section);
   const note = optionalNote(input?.note);
   const fields: Omit<SpendEntry, 'id'> = {
-    type: spendType(input?.type),
+    section,
+    type: spendTypeFor(section, input?.type),
     name: required(input?.name, '항목명'),
     amount: amount(input?.amount),
     date: date(input?.date),
@@ -215,18 +295,25 @@ function parseEndfieldBackup(input: unknown): EndfieldData {
     throw badRequest('올바른 엔드필드 백업 파일이 아닙니다');
   }
   const cap = monthlyCap(input.monthlyCap ?? null);
+  const goodsCap = monthlyCap(input.goodsMonthlyCap ?? null);
   const entries = input.entries.map(item => {
     if (!isObject(item)) throw badRequest('올바른 결제 기록 데이터가 아닙니다');
-    const fields = entryFields({
-      type: item.type as SpendType,
-      name: item.name as string,
-      amount: item.amount as number,
-      date: item.date as string,
-      note: item.note as string | undefined,
-    });
-    return { id: newId(), ...fields };
+    const name = required(item.name, '항목명');
+    const note = optionalNote(item.note);
+    const resolved = resolveSectionAndType(item.section, item.type, name, note);
+    if (!resolved) throw badRequest('지원하지 않는 결제 유형입니다');
+    const entry: SpendEntry = {
+      id: newId(),
+      section: resolved.section,
+      type: resolved.type,
+      name,
+      amount: amount(item.amount),
+      date: date(item.date),
+    };
+    if (note) entry.note = note;
+    return entry;
   });
-  return { monthlyCap: cap, entries };
+  return { monthlyCap: cap, goodsMonthlyCap: goodsCap, entries };
 }
 
 export function toBackup(data: EndfieldData): EndfieldBackup {
@@ -234,6 +321,7 @@ export function toBackup(data: EndfieldData): EndfieldBackup {
     app: BACKUP_APP,
     version: VERSION,
     monthlyCap: data.monthlyCap,
+    goodsMonthlyCap: data.goodsMonthlyCap,
     entries: copy(data.entries),
   };
 }
@@ -259,9 +347,12 @@ export const api = {
       result: undefined,
     };
   }),
-  setMonthlyCap: (cap: number | null) => update(data => {
+  setMonthlyCap: (section: SpendSection, cap: number | null) => update(data => {
     const nextCap = monthlyCap(cap);
-    return { next: { ...data, monthlyCap: nextCap }, result: nextCap };
+    const next = section === 'billing'
+      ? { ...data, monthlyCap: nextCap }
+      : { ...data, goodsMonthlyCap: nextCap };
+    return { next, result: nextCap };
   }),
   /** 엔드필드 전용 백업 파일로 전체 데이터를 복원합니다. */
   restore: (input: unknown) => update(() => {

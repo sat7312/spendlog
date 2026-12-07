@@ -11,6 +11,7 @@ ul{list-style:none}
   --t2:#4A4D52;--t3:#666A71;--mute:#C0C3C8;--rule:#D9DBD6;--hover:#E8E9E4;
   --grid:rgba(17,18,20,.06);--overlay:rgba(17,18,20,.54);--danger:#C92A2A;--warn:#B86E00;--focus:#111214;
   --c-monthly:#35669A;--c-pass:#2A7A6C;--c-pack:#111214;--c-originium:#FFDE00;--c-other:#9EA3AB;
+  --c-acrylic:#FFDE00;--c-figure:#111214;--c-apparel:#2A7A6C;--c-book:#35669A;--c-goods-other:#9EA3AB;
 }
 [data-theme="dark"]{
   --bg:#111214;--surface:#191B1F;--ink:#F2F3F0;--on-ink:#111214;
@@ -18,6 +19,7 @@ ul{list-style:none}
   --t2:#A6ABB2;--t3:#7E848E;--mute:#3B4048;--rule:#2A2D34;--hover:#23262C;
   --grid:rgba(255,255,255,.045);--overlay:rgba(0,0,0,.74);--danger:#FF5C5C;--warn:#F5A623;--focus:#FFE600;
   --c-monthly:#69A6E6;--c-pass:#4CD1B8;--c-pack:#D8DCE2;--c-originium:#FFE600;--c-other:#606670;
+  --c-acrylic:#FFE600;--c-figure:#D8DCE2;--c-apparel:#4CD1B8;--c-book:#69A6E6;--c-goods-other:#606670;
 }
 body{
   font-family:'IBM Plex Sans KR',system-ui,sans-serif;
@@ -51,6 +53,19 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .menu-panel button{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border:0;border-radius:2px;background:none;cursor:pointer;font-size:14px;text-align:left;transition:background .12s}
 .menu-panel button:hover:not(:disabled){background:var(--hover)}
 .menu-panel i{font-size:17px;color:var(--t2)}
+
+/* 상단 섹터 전환 탭 (과금 / 굿즈) */
+.sector-bar{border-top:1px solid var(--rule);background:var(--bg)}
+.sector-tabs{max-width:calc(var(--w) + var(--gutter) * 2);margin:0 auto;padding:0 var(--gutter);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0}
+.sector-tab{display:flex;align-items:center;gap:10px;height:44px;padding:0 16px;border:0;border-right:1px solid var(--rule);border-bottom:2px solid transparent;background:none;color:var(--t2);cursor:pointer;text-align:left;transition:background .12s,color .12s,border-color .12s}
+.sector-tab:first-child{border-left:1px solid var(--rule)}
+.sector-tab:hover{background:var(--hover);color:var(--ink)}
+.sector-tab.active{background:var(--surface);color:var(--ink);border-bottom-color:var(--accent)}
+.sector-code{font-family:var(--mono);font-size:11px;font-weight:600;color:var(--t3);letter-spacing:.06em}
+.sector-tab.active .sector-code{background:var(--ink);color:var(--accent);padding:1px 5px;border-radius:2px}
+.sector-label{font-size:14px;font-weight:600;letter-spacing:-.01em}
+.sector-sum{margin-left:auto;font-family:var(--mono);font-size:13px;font-weight:500;color:var(--t2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.sector-tab.active .sector-sum{color:var(--ink);font-weight:600}
 
 /* 공통 버튼·텍스트 */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:40px;padding:0 16px;border-radius:2px;border:1px solid transparent;cursor:pointer;font-size:14px;font-weight:500;transition:background .12s,color .12s,border-color .12s,opacity .12s}
@@ -112,6 +127,11 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .type-bg-pack{background:var(--c-pack)}
 .type-bg-originium{background:var(--c-originium);box-shadow:inset 0 0 0 1px var(--accent-edge)}
 .type-bg-other{background:var(--c-other)}
+.type-bg-acrylic{background:var(--c-acrylic);box-shadow:inset 0 0 0 1px var(--accent-edge)}
+.type-bg-figure{background:var(--c-figure)}
+.type-bg-apparel{background:var(--c-apparel)}
+.type-bg-book{background:var(--c-book)}
+.type-bg-goods-other{background:var(--c-goods-other)}
 
 .breakdown-legend{display:flex;flex-wrap:wrap;gap:6px}
 .legend-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--rule);border-radius:2px;background:var(--bg);font-size:12px;cursor:pointer;transition:border-color .12s,background .12s}
@@ -223,6 +243,11 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .type-tag-pack{border-color:var(--ink);color:var(--ink)}
 .type-tag-originium{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .type-tag-other{border-color:var(--rule);color:var(--t3)}
+.type-tag-acrylic{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.type-tag-figure{border-color:var(--ink);color:var(--ink)}
+.type-tag-apparel{border-color:var(--c-apparel);color:var(--c-apparel)}
+.type-tag-book{border-color:var(--c-book);color:var(--c-book)}
+.type-tag-goods-other{border-color:var(--rule);color:var(--t3)}
 
 .log-main{min-width:0;display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}
 .log-name{font-size:14px;font-weight:500;color:var(--ink);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -257,6 +282,11 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .form-amount{font-family:var(--mono);height:54px;font-size:26px;font-weight:500;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 [data-theme="dark"] .form-input{color-scheme:dark}
 
+.section-switch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.section-opt{height:38px;border:1px solid var(--rule);border-radius:2px;background:var(--bg);color:var(--t2);font-size:14px;font-weight:500;cursor:pointer;transition:border-color .12s,background .12s,color .12s}
+.section-opt:hover{border-color:var(--ink);color:var(--ink)}
+.section-opt.selected{background:var(--ink);border-color:var(--ink);color:var(--accent);font-weight:600}
+
 .type-selector{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
 .type-opt{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 4px;border:1px solid var(--rule);border-radius:2px;background:var(--bg);color:var(--t2);font-size:12px;font-weight:500;cursor:pointer;transition:border-color .12s,background .12s,color .12s}
 .type-opt i{font-size:17px}
@@ -282,6 +312,8 @@ button:disabled{opacity:.42;cursor:not-allowed}
   :root{--gutter:14px;--bar-stage-h:124px}
   #main{padding-top:16px;padding-bottom:92px}
   .wordmark-sep,.wordmark-sub{display:none}
+  .sector-tab{padding:0 10px;gap:6px}
+  .sector-sum{font-size:12px}
   .topbar-add{position:fixed;right:14px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:30;height:48px;padding:0 20px;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.28)}
   .toast{bottom:calc(76px + env(safe-area-inset-bottom))}
   .panel{padding:16px}
