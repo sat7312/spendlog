@@ -46,10 +46,7 @@ const shiftMonth = (key: string, diff: number) => {
   return d.toISOString().slice(0, 7);
 };
 const weekday = (date: string) => '일월화수목금토'[new Date(`${date}T00:00:00Z`).getUTCDay()];
-const formatMonthLabel = (month: string, currentYear: number) => {
-  const y = Number(month.slice(0, 4)), m = Number(month.slice(5, 7));
-  return y !== currentYear ? `${y}년 ${m}월` : `${m}월`;
-};
+const formatMonthHeading = (month: string) => `${Number(month.slice(0, 4))}년 ${Number(month.slice(5, 7))}월`;
 const formatLogDate = (date: string, currentYear: number) => {
   const y = Number(date.slice(0, 4)), m = date.slice(5, 7), d = date.slice(8, 10);
   return y !== currentYear ? `${String(y).slice(2)}.${m}.${d}` : `${m}.${d}`;
@@ -152,7 +149,7 @@ export default function App() {
   const [editing, setEditing] = useState<SpendEntry | null>(null);
   const [form, setForm] = useState<EntryInput>({ type: 'pack', name: '', amount: 0, date: seoulToday(), note: '' });
   const [capInput, setCapInput] = useState(0);
-  const [monthFilter, setMonthFilter] = useState<string | null>(null);
+  const [monthFilter, setMonthFilter] = useState<string | null>(() => monthKey(seoulToday()));
   const [typeFilter, setTypeFilter] = useState<SpendType | 'all'>('all');
   const [query, setQuery] = useState('');
   const [toast, setToast] = useState('');
@@ -256,17 +253,35 @@ export default function App() {
   });
 
   const trimmedQuery = query.trim();
+  const isSearching = trimmedQuery !== '';
+  const latestEntryMonth = sortedEntries[0] ? monthKey(sortedEntries[0].date) : null;
   const filteredEntries = sortedEntries.filter(e => {
-    if (monthFilter && monthKey(e.date) !== monthFilter) return false;
+    if (!isSearching && monthFilter && monthKey(e.date) !== monthFilter) return false;
     if (typeFilter !== 'all' && e.type !== typeFilter) return false;
-    if (trimmedQuery) {
+    if (isSearching) {
       const q = trimmedQuery.toLowerCase();
       return e.name.toLowerCase().includes(q) || (e.note?.toLowerCase().includes(q) ?? false);
     }
     return true;
   });
   const filteredTotal = filteredEntries.reduce((sum, e) => sum + e.amount, 0);
-  const hasActiveFilter = monthFilter !== null || typeFilter !== 'all' || trimmedQuery !== '';
+  const hasActiveFilter = typeFilter !== 'all' || isSearching;
+  const showMonthGroups = monthFilter === null || isSearching;
+  const groupedByMonth = (() => {
+    if (!showMonthGroups) return [];
+    const map = new Map<string, SpendEntry[]>();
+    for (const entry of filteredEntries) {
+      const key = monthKey(entry.date);
+      const list = map.get(key);
+      if (list) list.push(entry);
+      else map.set(key, [entry]);
+    }
+    return [...map.entries()].map(([month, entries]) => ({
+      month,
+      entries,
+      total: entries.reduce((sum, e) => sum + e.amount, 0),
+    }));
+  })();
 
   const closeModal = () => { setModal(null); setError(''); };
 
@@ -290,10 +305,12 @@ export default function App() {
   }
 
   async function quickLogRoutine(type: 'monthly' | 'pass', name: string, amount: number) {
-    await run(
+    if (await run(
       () => api.addEntry({ type, name, amount, date: now }),
       `${name} ${money(amount)}을 기록했어요`,
-    );
+    )) {
+      if (monthFilter !== null && monthFilter !== thisMonth) setMonthFilter(thisMonth);
+    }
   }
 
   async function saveEntry(event: FormEvent) {
@@ -360,7 +377,25 @@ export default function App() {
   }
 
   const menuAction = (action: () => void) => () => { setMenuOpen(false); action(); };
-  const resetFilters = () => { setMonthFilter(null); setTypeFilter('all'); setQuery(''); };
+  const resetFilters = () => { setTypeFilter('all'); setQuery(''); };
+
+  const renderLogRow = (entry: SpendEntry) => {
+    const meta = typeMeta[entry.type];
+    return <li key={entry.id}>
+      <button type="button" className="log-row" onClick={() => openEntry(entry)} aria-label={`${entry.name} 수정`}>
+        <span className="log-date">
+          <span className="log-day">{formatLogDate(entry.date, currentYear)}</span>
+          <span className="log-week">{weekday(entry.date)}</span>
+        </span>
+        <span className={`type-badge type-tag-${entry.type}`}>{meta.label}</span>
+        <span className="log-main">
+          <span className="log-name">{entry.name}</span>
+          {entry.note && <span className="log-note">#{entry.note}</span>}
+        </span>
+        <span className="log-amount">{money(entry.amount)}</span>
+      </button>
+    </li>;
+  };
 
   return <div id="app">
     <header className="topbar">
@@ -572,7 +607,7 @@ export default function App() {
               <div className="log-title-row">
                 <h2 className="panel-title">결제 로그</h2>
                 <span className="log-scope">
-                  {monthFilter ? formatMonthLabel(monthFilter, currentYear) : '전체 기간'}
+                  {isSearching ? '전체 기간 검색' : (monthFilter ? formatMonthHeading(monthFilter) : '전체 기간')}
                   {' · '}
                   {filteredEntries.length}건
                 </span>
@@ -581,6 +616,45 @@ export default function App() {
             <div className="log-head-right">
               {hasActiveFilter && <button type="button" className="link-btn" onClick={resetFilters}>필터 초기화</button>}
               <span className="log-total">{money(filteredTotal)}</span>
+            </div>
+          </div>
+
+          <div className="month-nav" aria-label="월별 기록 선택">
+            <div className="month-stepper">
+              <button
+                type="button"
+                className="icon-btn month-step-btn"
+                aria-label="이전 달"
+                disabled={monthFilter !== null && monthFilter <= '2000-01'}
+                onClick={() => setMonthFilter(prev => prev ? shiftMonth(prev, -1) : shiftMonth(thisMonth, -1))}
+              >
+                <Icon name="ti-chevron-left" />
+              </button>
+              <span className="month-current">
+                {monthFilter ? formatMonthHeading(monthFilter) : '전체 기간'}
+              </span>
+              <button
+                type="button"
+                className="icon-btn month-step-btn"
+                aria-label="다음 달"
+                disabled={monthFilter === null || monthFilter >= thisMonth}
+                onClick={() => setMonthFilter(prev => prev ? shiftMonth(prev, 1) : thisMonth)}
+              >
+                <Icon name="ti-chevron-right" />
+              </button>
+            </div>
+            <div className="month-nav-actions">
+              {monthFilter !== thisMonth && (
+                <button type="button" className="month-chip" onClick={() => setMonthFilter(thisMonth)}>이번 달</button>
+              )}
+              <button
+                type="button"
+                className={`month-chip ${monthFilter === null ? 'active' : ''}`}
+                aria-pressed={monthFilter === null}
+                onClick={() => setMonthFilter(prev => prev === null ? thisMonth : null)}
+              >
+                전체 기간
+              </button>
             </div>
           </div>
 
@@ -603,31 +677,53 @@ export default function App() {
 
           {filteredEntries.length === 0 ? (
             <div className="empty-log">
-              <p>{hasActiveFilter ? '조건에 맞는 결제 기록이 없어요.' : '아직 결제 기록이 없어요. 위 고정 과금이나 상점 버튼으로 바로 기록해 보세요.'}</p>
-              {hasActiveFilter
-                ? <button type="button" className="btn btn-outline" onClick={resetFilters}>필터 초기화</button>
-                : <button type="button" className="btn btn-outline" onClick={() => openEntry()} disabled={locked}><Icon name="ti-plus" />결제 기록</button>}
+              <p>
+                {hasActiveFilter
+                  ? '조건에 맞는 결제 기록이 없어요.'
+                  : (monthFilter && sortedEntries.length > 0
+                    ? `${formatMonthHeading(monthFilter)}에는 결제 기록이 없어요.`
+                    : '아직 결제 기록이 없어요. 위 고정 과금이나 상점 버튼으로 바로 기록해 보세요.')}
+              </p>
+              <div className="empty-log-actions">
+                {hasActiveFilter ? (
+                  <button type="button" className="btn btn-outline" onClick={resetFilters}>필터 초기화</button>
+                ) : (monthFilter && sortedEntries.length > 0 ? (
+                  <>
+                    {latestEntryMonth && latestEntryMonth !== monthFilter && (
+                      <button type="button" className="btn btn-outline" onClick={() => setMonthFilter(latestEntryMonth)}>
+                        {formatMonthHeading(latestEntryMonth)} 보기
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-outline" onClick={() => setMonthFilter(null)}>전체 기간 보기</button>
+                  </>
+                ) : (
+                  <button type="button" className="btn btn-outline" onClick={() => openEntry()} disabled={locked}>
+                    <Icon name="ti-plus" />결제 기록
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : showMonthGroups ? (
+            <div className="log-groups">
+              {groupedByMonth.map(group => (
+                <div className="log-group" key={group.month}>
+                  <div className="log-group-head">
+                    <button
+                      type="button"
+                      className="log-group-title"
+                      onClick={() => { setMonthFilter(group.month); setQuery(''); }}
+                    >
+                      <span>{formatMonthHeading(group.month)}</span>
+                      <span className="log-group-count">{group.entries.length}건</span>
+                    </button>
+                    <span className="log-group-total">{money(group.total)}</span>
+                  </div>
+                  <ul className="log-list">{group.entries.map(renderLogRow)}</ul>
+                </div>
+              ))}
             </div>
           ) : (
-            <ul className="log-list">
-              {filteredEntries.map(entry => {
-                const meta = typeMeta[entry.type];
-                return <li key={entry.id}>
-                  <button type="button" className="log-row" onClick={() => openEntry(entry)} aria-label={`${entry.name} 수정`}>
-                    <span className="log-date">
-                      <span className="log-day">{formatLogDate(entry.date, currentYear)}</span>
-                      <span className="log-week">{weekday(entry.date)}</span>
-                    </span>
-                    <span className={`type-badge type-tag-${entry.type}`}>{meta.label}</span>
-                    <span className="log-main">
-                      <span className="log-name">{entry.name}</span>
-                      {entry.note && <span className="log-note">#{entry.note}</span>}
-                    </span>
-                    <span className="log-amount">{money(entry.amount)}</span>
-                  </button>
-                </li>;
-              })}
-            </ul>
+            <ul className="log-list">{filteredEntries.map(renderLogRow)}</ul>
           )}
         </section>
       </div>

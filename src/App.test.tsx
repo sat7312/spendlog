@@ -137,6 +137,52 @@ describe('Endfield Billing Terminal core workflows', () => {
     expect(screen.getByRole('menuitem', { name: /데이터 복원/ })).toBeTruthy();
     expect(screen.queryByRole('menuitem', { name: /기존 백업/ })).toBeNull();
   });
+
+  it('views records by month with stepper, all-period month grouping, and cross-month search', async () => {
+    const year = Number(today.slice(0, 4));
+    const mon = Number(today.slice(5, 7));
+    const prevDate = new Date(Date.UTC(year, mon - 2, 10)).toISOString().slice(0, 10);
+    const prevYear = Number(prevDate.slice(0, 4));
+    const prevMon = Number(prevDate.slice(5, 7));
+
+    const values = stubStorage();
+    values.set(STORAGE_KEY, JSON.stringify({
+      version: 1,
+      monthlyCap: null,
+      entries: [
+        { id: 'e-now', type: 'monthly', name: '이번 달 월정액', amount: 5900, date: today },
+        { id: 'e-prev', type: 'originium', name: '지난달 트럭', amount: 93000, date: prevDate, note: '지난 픽업' },
+      ],
+    }));
+
+    render(<App />);
+    // 기본은 이번 달 보기 → 이번 달 기록만 표시
+    expect(await screen.findByRole('button', { name: '이번 달 월정액 수정' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '지난달 트럭 수정' })).toBeNull();
+    expect((screen.getByRole('button', { name: '다음 달' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // 이전 달 버튼 클릭 → 지난달 기록만 표시
+    fireEvent.click(screen.getByRole('button', { name: '이전 달' }));
+    expect(screen.getByRole('button', { name: '지난달 트럭 수정' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '이번 달 월정액 수정' })).toBeNull();
+    expect(screen.getByRole('button', { name: '이번 달' })).toBeTruthy();
+
+    // 전체 기간 토글 → 월별 그룹 헤더와 양쪽 달 기록 모두 표시
+    fireEvent.click(screen.getByRole('button', { name: '전체 기간' }));
+    expect(screen.getByRole('button', { name: '이번 달 월정액 수정' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '지난달 트럭 수정' })).toBeTruthy();
+    const logPanel = screen.getByLabelText('결제 로그');
+    const prevGroupBtn = within(logPanel).getByRole('button', { name: new RegExp(`${prevYear}년 ${prevMon}월`) });
+    fireEvent.click(prevGroupBtn);
+    expect(screen.getByRole('button', { name: '지난달 트럭 수정' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '이번 달 월정액 수정' })).toBeNull();
+
+    // 이번 달로 복귀한 상태에서 지난달 항목 검색 → 전체 기간에서 검색됨
+    fireEvent.click(screen.getByRole('button', { name: '이번 달' }));
+    expect(screen.queryByRole('button', { name: '지난달 트럭 수정' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('항목명·픽업 메모 검색'), { target: { value: '지난 픽업' } });
+    expect(screen.getByRole('button', { name: '지난달 트럭 수정' })).toBeTruthy();
+  });
 });
 
 describe('error handling, stale reload recovery, and theme without storage', () => {
