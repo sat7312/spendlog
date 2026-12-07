@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, type Category, type ExpenseRecord, type RecordInput, type SpendlogData } from './api';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { api, MAX_AMOUNT, MIN_DATE, type Category, type ExpenseRecord, type RecordInput, type SpendlogData } from './api';
 
 const icons = ['ti-device-gamepad-2', 'ti-palette', 'ti-plane', 'ti-music', 'ti-book', 'ti-camera',
   'ti-run', 'ti-trophy', 'ti-pizza', 'ti-shirt', 'ti-ball-football', 'ti-headphones'];
@@ -35,6 +35,7 @@ const weekday = (date: string) => '일월화수목금토'[new Date(`${date}T00:0
 // 최근 12개월 중 첫 기록이 있는 달부터 이번 달까지 보여 줍니다(최소 6개월).
 // 달력에서 보고 있는 달을 진하게 칠하고, 막대를 누르면 달력이 그 달로 넘어갑니다.
 function MonthBars({ records, active, onPick }: { records: ExpenseRecord[]; active: string; onPick: (month: string) => void }) {
+  const plotRef = useRef<HTMLDivElement>(null);
   const current = monthKey(seoulToday());
   const months = Array.from({ length: 12 }, (_, i) => shiftMonth(current, i - 11));
   const values = months.map(key => records.filter(r => monthKey(r.date) === key).reduce((sum, r) => sum + r.amount, 0));
@@ -42,14 +43,28 @@ function MonthBars({ records, active, onPick }: { records: ExpenseRecord[]; acti
   const start = Math.min(first < 0 ? 6 : first, 6);
   const shown = months.slice(start).map((key, i) => ({ key, value: values[start + i] ?? 0 }));
   const max = Math.max(...shown.map(m => m.value), 1);
+
+  useEffect(() => {
+    const plot = plotRef.current;
+    if (!plot) return;
+    const currentBar = plot.querySelector<HTMLButtonElement>('.bar.current');
+    if (currentBar && typeof currentBar.scrollIntoView === 'function') {
+      currentBar.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    } else {
+      plot.scrollLeft = plot.scrollWidth;
+    }
+  }, [active, shown.length]);
+
   return <figure className="bars" aria-label="월별 지출">
     <figcaption className="bars-caption">월별 지출</figcaption>
-    <div className="bars-plot">
-      {shown.map(({ key, value }) => <button className={`bar ${key === active ? 'current' : ''}`} key={key}
+    <div className="bars-plot" ref={plotRef}>
+      {shown.map(({ key, value }) => <button className={`bar ${key === active ? 'current' : ''} ${value === 0 ? 'empty' : ''}`} key={key}
         onClick={() => onPick(key)} aria-pressed={key === active}
         aria-label={`${Number(key.slice(0, 4))}년 ${Number(key.slice(5, 7))}월 ${money(value)}`}>
-        {value > 0 && <span className="bar-value">{shortWon(value)}</span>}
-        <span className="bar-fill" style={{ height: `${value ? Math.max(2, (value / max) * 82) : 0}%` }} />
+        <span className="bar-stage">
+          {value > 0 && <span className="bar-value">{shortWon(value)}</span>}
+          <span className="bar-fill" style={value ? { height: `${Math.max(3, (value / max) * 82)}%` } : undefined} />
+        </span>
         <span className="bar-label">{key.slice(5, 7) === '01' ? `${key.slice(2, 4)}년 ` : ''}{Number(key.slice(5, 7))}월</span>
       </button>)}
     </div>
@@ -154,7 +169,7 @@ export default function App() {
     try { localStorage.setItem(themeKey, theme); } catch { /* 저장하지 못해도 현재 화면의 테마는 유지합니다. */ }
   }, [theme]);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setModal(null); setMenuOpen(false); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setModal(null); setError(''); setMenuOpen(false); } };
     const onClick = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false); };
     document.addEventListener('keydown', onKey);
     document.addEventListener('mousedown', onClick);
@@ -216,11 +231,36 @@ export default function App() {
   const pickMonth = (month: string) => { setViewMonth(month); setDay(null); };
   const pickCategory = (id: string) => { setSelected(id); setDay(null); };
 
+  const closeModal = () => { setModal(null); setError(''); };
+  const openCategories = () => { setError(''); setModal('categories'); };
+
   function openRecord(record: ExpenseRecord | null = null) {
+    setError('');
     setEditing(record);
     setForm(record ? { category: record.category, name: record.name, amount: record.amount, date: record.date }
       : { category: selected, name: '', amount: 0, date: day ?? seoulToday() });
     setModal('record');
+  }
+
+  function handleAmountChange(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.target;
+    const raw = input.value;
+    const caret = input.selectionStart ?? raw.length;
+    const digitsBeforeCaret = raw.slice(0, caret).replace(/\D/g, '').length;
+    const digits = raw.replace(/\D/g, '').slice(0, 12);
+    const nextAmount = digits ? Number(digits) : 0;
+    setForm(prev => ({ ...prev, amount: nextAmount }));
+    const formatted = nextAmount ? won(nextAmount) : '';
+    requestAnimationFrame(() => {
+      if (document.activeElement !== input) return;
+      let seen = 0;
+      let pos = formatted.length;
+      for (let i = 0; i < formatted.length; i++) {
+        if (/\d/.test(formatted[i])) seen++;
+        if (seen >= digitsBeforeCaret) { pos = digitsBeforeCaret === 0 ? 0 : i + 1; break; }
+      }
+      input.setSelectionRange(pos, pos);
+    });
   }
 
   async function saveRecord(event: FormEvent) {
@@ -228,18 +268,22 @@ export default function App() {
     if (!form.name.trim() || !Number.isSafeInteger(form.amount) || form.amount <= 0 || !form.date) {
       setError('항목명, 0원보다 큰 정수 금액, 날짜를 입력해 주세요'); return;
     }
+    if (form.amount > MAX_AMOUNT) {
+      setError('금액은 1원부터 10억 원까지 입력해 주세요'); return;
+    }
     if (await run(() => editing ? api.updateRecord(editing.id, { ...form, name: form.name.trim() })
-      : api.addRecord({ ...form, name: form.name.trim() }))) setModal(null);
+      : api.addRecord({ ...form, name: form.name.trim() }))) closeModal();
   }
 
   async function deleteRecord(record: ExpenseRecord) {
     if (!window.confirm('이 기록을 삭제하시겠습니까?')) return;
-    if (await run(() => api.deleteRecord(record.id))) setModal(null);
+    if (await run(() => api.deleteRecord(record.id))) closeModal();
   }
 
   function resetCategoryForm() { setEditingCat(null); setCatName(''); setCatIcon(icons[0]); }
 
   function startEditCategory(item: Category) {
+    setError('');
     setEditingCat(item); setCatName(item.name); setCatIcon(item.icon);
     setTimeout(() => catNameRef.current?.focus(), 0);
   }
@@ -257,7 +301,7 @@ export default function App() {
     if (await run(async () => { created = await api.addCategory(catName.trim(), catIcon); })) {
       resetCategoryForm();
       if (created) setSelected(created.id);
-      setModal(null);
+      closeModal();
     }
   }
 
@@ -302,7 +346,7 @@ export default function App() {
             <button className="icon-btn" onClick={() => setMenuOpen(v => !v)} aria-label="메뉴"
               aria-haspopup="menu" aria-expanded={menuOpen}><Icon name="ti-menu-2" /></button>
             {menuOpen && <div className="menu-panel" role="menu">
-              <button role="menuitem" onClick={menuAction(() => setModal('categories'))}><Icon name="ti-category" />카테고리 관리</button>
+              <button role="menuitem" onClick={menuAction(openCategories)}><Icon name="ti-category" />카테고리 관리</button>
               <button role="menuitem" onClick={menuAction(exportData)} disabled={loadError !== ''}><Icon name="ti-download" />데이터 백업</button>
               <button role="menuitem" onClick={menuAction(() => fileRef.current?.click())} disabled={locked}><Icon name="ti-upload" />데이터 복원</button>
             </div>}
@@ -315,13 +359,13 @@ export default function App() {
     <main id="main">
       {loadError && <div className="error-banner" role="alert">{loadError}
         <button className="error-action" onClick={() => void reload()} disabled={busy}>다시 불러오기</button></div>}
-      {error && <div className="error-banner" role="alert">{error}<button onClick={() => setError('')} aria-label="닫기">×</button></div>}
+      {!modal && error && <div className="error-banner" role="alert">{error}<button type="button" onClick={() => setError('')} aria-label="오류 닫기">×</button></div>}
       {data.categories.length > 0 && <nav className="chips" aria-label="카테고리">
         {data.categories.map(c => <button key={c.id} className={`chip ${selected === c.id ? 'active' : ''}`}
           aria-current={selected === c.id ? 'page' : undefined} onClick={() => pickCategory(c.id)}>
           <span className="chip-head"><Icon name={c.icon} /><span className="chip-name">{c.name}</span></span>
           <span className="chip-total">{money(categoryTotals[c.id] ?? 0)}</span></button>)}
-        <button className="chip chip-add" onClick={() => setModal('categories')} aria-label="카테고리 추가"><Icon name="ti-plus" /></button>
+        <button className="chip chip-add" onClick={openCategories} disabled={locked} aria-label="카테고리 추가"><Icon name="ti-plus" /></button>
       </nav>}
       {category ? <div className="layout"><div className="overview">
         <section className="hero">
@@ -352,7 +396,7 @@ export default function App() {
           </div>
           {!shownRecords.length ? <div className="empty-state">
             <p>{records.length ? (day ? '이날은 기록이 없어요.' : '이 달엔 기록이 없어요.') : '아직 기록이 없어요. 첫 지출을 적어 보세요.'}</p>
-            <button className="btn btn-outline" onClick={() => openRecord()}><Icon name="ti-plus" />기록 추가</button></div>
+            <button className="btn btn-outline" onClick={() => openRecord()} disabled={locked}><Icon name="ti-plus" />기록 추가</button></div>
             : <ul className="month-items">{shownRecords.map(record => <li key={record.id}>
               <button className="tx-item" onClick={() => openRecord(record)} aria-label={`${record.name} 수정`}>
                 <span className="tx-date"><span className="tx-day">{Number(record.date.slice(8))}</span>{weekday(record.date)}</span>
@@ -364,16 +408,18 @@ export default function App() {
       </div></div> : <div className="empty-state first-use">
         <p className="first-use-title">무엇에 쓰는 돈을 기록할까요?</p>
         <p>게임, 여행, 책처럼 카테고리를 하나 만들면 시작됩니다.</p>
-        <button className="btn btn-primary" onClick={() => setModal('categories')}><Icon name="ti-plus" />카테고리 만들기</button></div>}
+        <button className="btn btn-primary" onClick={openCategories} disabled={locked}><Icon name="ti-plus" />카테고리 만들기</button></div>}
     </main>
 
-    {modal && <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) setModal(null); }}>
+    {modal && <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) closeModal(); }}>
       <div className="modal" role="dialog" aria-modal="true" aria-label={modal === 'record' ? '기록 편집' : '카테고리 관리'}>
         {modal === 'record' ? <form onSubmit={e => void saveRecord(e)}>
           <h2 className="modal-title">{editing ? '기록 수정' : '기록 추가'}</h2>
+          {error && <div className="error-banner modal-error" role="alert">{error}<button type="button" onClick={() => setError('')} aria-label="오류 닫기">×</button></div>}
           <div className="form-group"><label className="form-label" htmlFor="record-amount">금액 (원)</label>
-            <input className="form-input form-amount" id="record-amount" type="number" inputMode="numeric" min="1" step="1" required
-              autoFocus={!editing} value={form.amount || ''} onChange={e => setForm({ ...form, amount: Number(e.target.value) })} /></div>
+            <input className="form-input form-amount" id="record-amount" type="text" inputMode="numeric" autoComplete="off"
+              required placeholder="0" autoFocus={!editing} value={form.amount ? won(form.amount) : ''}
+              onChange={handleAmountChange} /></div>
           <div className="form-group"><label className="form-label" htmlFor="record-name">항목명</label>
             <input className="form-input" id="record-name" maxLength={120} required placeholder="예: 스팀 게임 구매"
               value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></div>
@@ -382,14 +428,15 @@ export default function App() {
               <select className="form-input" id="record-category" value={form.category} onChange={e => setForm({ ...form, category: e.target.value })}>
                 {data.categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
             <div className="form-group"><label className="form-label" htmlFor="record-date">날짜</label>
-              <input className="form-input" id="record-date" type="date" required value={form.date}
+              <input className="form-input" id="record-date" type="date" min={MIN_DATE} max={now} required value={form.date}
                 onChange={e => setForm({ ...form, date: e.target.value })} /></div>
           </div>
           <div className="modal-actions">{editing && <button className="btn btn-text-danger modal-delete" type="button" onClick={() => void deleteRecord(editing)} disabled={locked}>삭제</button>}
-            <button className="btn btn-outline" type="button" onClick={() => setModal(null)}>취소</button>
+            <button className="btn btn-outline" type="button" onClick={closeModal}>취소</button>
             <button className="btn btn-primary" type="submit" disabled={locked}>저장</button></div>
         </form> : <>
           <h2 className="modal-title">카테고리 관리</h2>
+          {error && <div className="error-banner modal-error" role="alert">{error}<button type="button" onClick={() => setError('')} aria-label="오류 닫기">×</button></div>}
           {data.categories.length > 0 && <ul className="cat-list">{data.categories.map(c => <li
             className={`cat-item ${editingCat?.id === c.id ? 'editing' : ''}`} key={c.id}>
             <Icon name={c.icon} />
@@ -409,8 +456,8 @@ export default function App() {
                 type="button" aria-label={icon} aria-pressed={catIcon === icon} onClick={() => setCatIcon(icon)}><Icon name={icon} /></button>)}
             </div></div>
             <div className="modal-actions">{editingCat
-              ? <button className="btn btn-outline" type="button" onClick={resetCategoryForm}>수정 취소</button>
-              : <button className="btn btn-outline" type="button" onClick={() => setModal(null)}>닫기</button>}
+              ? <button className="btn btn-outline" type="button" onClick={() => { resetCategoryForm(); setError(''); }}>수정 취소</button>
+              : <button className="btn btn-outline" type="button" onClick={closeModal}>닫기</button>}
               <button className="btn btn-primary" type="submit" disabled={locked}>{editingCat ? '저장' : '추가'}</button></div>
           </form>
         </>}

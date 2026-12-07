@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { api, ApiError, STORAGE_KEY, type SpendlogData } from './api';
@@ -202,13 +202,105 @@ describe('App when the change request fails', () => {
     fireEvent.change(screen.getByLabelText('항목명'), { target: { value: '패키지' } });
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
 
-    expect(await screen.findByText('금액은 1원부터 10억 원까지 입력해 주세요')).toBeTruthy();
-    expect(screen.getByRole('dialog')).toBeTruthy();
-    expect((screen.getByLabelText('금액 (원)') as HTMLInputElement).value).toBe('30000');
+    const dialog = screen.getByRole('dialog');
+    expect(await within(dialog).findByText('금액은 1원부터 10억 원까지 입력해 주세요')).toBeTruthy();
+    expect((screen.getByLabelText('금액 (원)') as HTMLInputElement).value).toBe('30,000');
     expect((screen.getByLabelText('항목명') as HTMLInputElement).value).toBe('패키지');
     expect(screen.queryByText(staleText)).toBeNull();
     expect(server.count('POST')).toBe(1);
     expect(server.count('GET')).toBe(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '취소' }));
+    expect(screen.queryByText('금액은 1원부터 10억 원까지 입력해 주세요')).toBeNull();
+  });
+
+  it('shows category errors inside the modal dialog and clears on close', async () => {
+    const server = stubServer({ get: ['current'], mutation: () => new ApiError('이미 있는 카테고리 이름입니다', 400) });
+    await renderApp();
+
+    fireEvent.click(screen.getByRole('button', { name: '카테고리 추가' }));
+    fireEvent.change(screen.getByLabelText('이름'), { target: { value: '게임' } });
+    fireEvent.click(screen.getByRole('button', { name: '추가' }));
+
+    const dialog = screen.getByRole('dialog');
+    expect(await within(dialog).findByText('이미 있는 카테고리 이름입니다')).toBeTruthy();
+    expect(server.count('POST')).toBe(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText('이미 있는 카테고리 이름입니다')).toBeNull();
+  });
+});
+
+describe('App form formatting, bounds, empty bars, and lock consistency', () => {
+  it('formats amount with commas, ignores non-digits, enforces date bounds, and blocks > 10억', async () => {
+    const server = stubServer({ get: ['current'] });
+    await renderApp();
+
+    fireEvent.click(screen.getAllByRole('button', { name: '기록 추가' })[0]);
+    const amountInput = screen.getByLabelText('금액 (원)') as HTMLInputElement;
+    const dateInput = screen.getByLabelText('날짜') as HTMLInputElement;
+
+    expect(dateInput.min).toBe('2000-01-01');
+    expect(dateInput.max).toBe(today);
+
+    fireEvent.change(amountInput, { target: { value: '1,500a000원' } });
+    expect(amountInput.value).toBe('1,500,000');
+
+    fireEvent.change(amountInput, { target: { value: '1000000001' } });
+    expect(amountInput.value).toBe('1,000,000,001');
+    fireEvent.change(screen.getByLabelText('항목명'), { target: { value: '초과 금액' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+
+    const dialog = screen.getByRole('dialog');
+    expect(await within(dialog).findByText('금액은 1원부터 10억 원까지 입력해 주세요')).toBeTruthy();
+    expect(server.count('POST')).toBe(0);
+  });
+
+  it('marks zero-spend month bars as empty while keeping them selectable', async () => {
+    stubServer({ get: ['current'] });
+    await renderApp();
+
+    const emptyBars = Array.from(document.querySelectorAll<HTMLButtonElement>('.bar.empty'));
+    expect(emptyBars.length).toBeGreaterThan(0);
+
+    const target = emptyBars[0];
+    fireEvent.click(target);
+    expect(target.getAttribute('aria-pressed')).toBe('true');
+    expect(target.classList.contains('current')).toBe(true);
+  });
+
+  it('disables chip add, empty-state add, and first-use create buttons when locked', async () => {
+    // 1) 초기 로드 실패(카테고리 없음) 시 첫 화면의 '카테고리 만들기' 잠금
+    stubServer({ get: [failure()] });
+    render(<App />);
+    expect(await screen.findByText(/데이터를 불러오지 못했습니다/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: '카테고리 만들기' }) as HTMLButtonElement).disabled).toBe(true);
+
+    cleanup();
+    vi.restoreAllMocks();
+
+    // 2) 재조회 실패 시 칩 '+' 버튼과 장부 빈 상태의 '기록 추가' 버튼 모두 잠금
+    stubServer({ get: ['current', failure()], mutation: () => ({ ...record, name: '수정됨' }) });
+    await renderApp();
+
+    // 기록이 없는 이전 달을 선택해 빈 상태 '기록 추가' 버튼을 노출합니다.
+    const emptyBar = document.querySelector<HTMLButtonElement>('.bar.empty')!;
+    fireEvent.click(emptyBar);
+    expect(screen.getAllByRole('button', { name: '기록 추가' })).toHaveLength(2);
+
+    // 이번 달로 돌아와 수정 → 재조회 실패 유도 후 다시 빈 달 선택
+    fireEvent.click(screen.getByRole('button', { name: '메뉴' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '카테고리 관리' }));
+    fireEvent.click(screen.getByRole('button', { name: '게임 수정' }));
+    fireEvent.change(screen.getByLabelText('이름'), { target: { value: '게임2' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    expect(await screen.findByText(staleText)).toBeTruthy();
+
+    expect((screen.getByRole('button', { name: '카테고리 추가' }) as HTMLButtonElement).disabled).toBe(true);
+    for (const btn of screen.getAllByRole('button', { name: '기록 추가' })) {
+      expect((btn as HTMLButtonElement).disabled).toBe(true);
+    }
   });
 });
 
