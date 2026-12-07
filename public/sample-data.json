@@ -1,16 +1,13 @@
 {
-  "categories": [
-    { "id": "monthly", "name": "월정액", "icon": "ti-calendar" },
-    { "id": "pass", "name": "프로토콜 통행증", "icon": "ti-ticket" },
-    { "id": "pack", "name": "패키지", "icon": "ti-package" },
-    { "id": "originium", "name": "오리지늄 충전", "icon": "ti-diamond" }
-  ],
-  "records": [
-    { "id": "ef-1", "category": "monthly", "name": "월정액", "amount": 5900, "date": "2026-12-01" },
-    { "id": "ef-2", "category": "pass", "name": "프로토콜 통행증", "amount": 12000, "date": "2026-12-01" },
-    { "id": "ef-3", "category": "pack", "name": "헤드헌팅 조합", "amount": 20000, "date": "2026-12-04" },
-    { "id": "ef-4", "category": "originium", "name": "오리지늄 1트럭", "amount": 93000, "date": "2026-11-22" },
-    { "id": "ef-5", "category": "monthly", "name": "월정액", "amount": 5900, "date": "2026-11-01" },
-    { "id": "ef-6", "category": "pack", "name": "장비 특가 패키지", "amount": 1200, "date": "2026-10-18" }
+  "app": "endfield-spendlog",
+  "version": 1,
+  "monthlyCap": 150000,
+  "entries": [
+    { "id": "ef-1", "type": "monthly", "name": "월정액", "amount": 5900, "date": "2026-12-01" },
+    { "id": "ef-2", "type": "pass", "name": "프로토콜 통행증", "amount": 12000, "date": "2026-12-01" },
+    { "id": "ef-3", "type": "pack", "name": "헤드헌팅 조합", "amount": 20000, "date": "2026-12-04", "note": "픽업 배너" },
+    { "id": "ef-4", "type": "originium", "name": "오리지늄 1트럭", "amount": 93000, "date": "2026-11-22", "note": "초회 보너스" },
+    { "id": "ef-5", "type": "monthly", "name": "월정액", "amount": 5900, "date": "2026-11-01" },
+    { "id": "ef-6", "type": "pack", "name": "장비 특가 패키지", "amount": 1200, "date": "2026-10-18" }
   ]
 }
