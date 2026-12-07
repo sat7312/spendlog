@@ -178,29 +178,33 @@ describe('Separate 과금 / 굿즈 sections and settlements', () => {
 });
 
 describe('Endfield Billing Terminal core workflows', () => {
-  it('logs monthly pass and protocol pass in one click and updates truck readout', async () => {
+  it('includes monthly pass and protocol pass inside unified quick store and logs them cleanly', async () => {
     render(<App />);
-    await waitFor(() => expect(screen.getByRole('heading', { name: '엔드필드 누적 과금' })).toBeTruthy());
+    const quickStore = await screen.findByLabelText('상점 빠른 기록');
+    expect(screen.queryByText('이번 달 고정 과금')).toBeNull();
 
-    const routineButtons = screen.getAllByRole('button', { name: '바로 기록' });
-    expect(routineButtons).toHaveLength(2);
+    // 월정액 빠른 기록 클릭 → 5,900원 자동 입력 후 저장
+    fireEvent.click(within(quickStore).getByRole('button', { name: /월정액/ }));
+    let dialog = screen.getByRole('dialog');
+    expect((within(dialog).getByLabelText('금액 (원)') as HTMLInputElement).value).toBe('5,900');
+    expect((within(dialog).getByLabelText('항목명') as HTMLInputElement).value).toBe('월정액');
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    expect(await screen.findByRole('button', { name: '월정액 수정' })).toBeTruthy();
 
-    fireEvent.click(routineButtons[0]);
-    expect(await screen.findByText('월정액 5,900원을 기록했어요')).toBeTruthy();
-    expect(screen.getByRole('button', { name: '월정액 수정' })).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: '바로 기록' }));
-    expect(await screen.findByText('프로토콜 통행증 12,000원을 기록했어요')).toBeTruthy();
-    expect(screen.getByRole('button', { name: '프로토콜 통행증 수정' })).toBeTruthy();
-    expect(screen.getAllByText('결제 완료')).toHaveLength(2);
+    // 프로토콜 통행증 빠른 기록 클릭 → 12,000원 자동 입력 후 저장
+    fireEvent.click(within(quickStore).getByRole('button', { name: /프로토콜 통행증/ }));
+    dialog = screen.getByRole('dialog');
+    expect((within(dialog).getByLabelText('금액 (원)') as HTMLInputElement).value).toBe('12,000');
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    expect(await screen.findByRole('button', { name: '프로토콜 통행증 수정' })).toBeTruthy();
     expect(screen.getByText('≈ 0.2 트럭')).toBeTruthy();
   });
 
   it('opens quick store item prefilled, saves with pickup note, and filters by type and note', async () => {
     render(<App />);
-    await waitFor(() => expect(screen.getByRole('button', { name: /오리지늄 1트럭/ })).toBeTruthy());
+    const quickStore = await screen.findByLabelText('상점 빠른 기록');
 
-    fireEvent.click(screen.getByRole('button', { name: /오리지늄 1트럭/ }));
+    fireEvent.click(within(quickStore).getByRole('button', { name: /오리지늄 1트럭/ }));
     const dialog = screen.getByRole('dialog');
     expect((within(dialog).getByLabelText('금액 (원)') as HTMLInputElement).value).toBe('93,000');
     expect((within(dialog).getByLabelText('항목명') as HTMLInputElement).value).toBe('오리지늄 1트럭');
@@ -214,7 +218,9 @@ describe('Endfield Billing Terminal core workflows', () => {
     expect(screen.getByText('#레바테인 픽업')).toBeTruthy();
     expect(screen.getByText('≈ 1.0 트럭')).toBeTruthy();
 
-    fireEvent.click(screen.getAllByRole('button', { name: '바로 기록' })[0]);
+    // 월정액도 빠른 기록으로 추가
+    fireEvent.click(within(quickStore).getByRole('button', { name: /월정액/ }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '저장' }));
     expect(await screen.findByRole('button', { name: '월정액 수정' })).toBeTruthy();
 
     const filterGroup = screen.getByRole('group', { name: '결제 유형 필터' });
@@ -226,6 +232,63 @@ describe('Endfield Billing Terminal core workflows', () => {
     fireEvent.change(screen.getByLabelText('항목명·픽업 메모 검색'), { target: { value: '레바테인' } });
     expect(screen.getByRole('button', { name: '오리지늄 1트럭 수정' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '월정액 수정' })).toBeNull();
+  });
+
+  it('keeps 월별/전체 기간 selection completely independent per tab and persists across reloads', async () => {
+    const year = Number(today.slice(0, 4));
+    const mon = Number(today.slice(5, 7));
+    const prevDate = new Date(Date.UTC(year, mon - 2, 10)).toISOString().slice(0, 10);
+    const prevYear = Number(prevDate.slice(0, 4));
+    const prevMon = Number(prevDate.slice(5, 7));
+
+    const values = stubStorage();
+    values.set(STORAGE_KEY, JSON.stringify({
+      version: 1,
+      monthlyCap: null,
+      goodsMonthlyCap: null,
+      entries: [
+        { id: 'b-now', section: 'billing', type: 'monthly', name: '이번 달 월정액', amount: 5900, date: today },
+        { id: 'b-prev', section: 'billing', type: 'originium', name: '지난달 트럭', amount: 93000, date: prevDate },
+        { id: 'g-now', section: 'goods', type: 'acrylic', name: '이번 달 스탠드', amount: 22000, date: today },
+        { id: 'g-prev', section: 'goods', type: 'book', name: '지난달 아트북', amount: 45000, date: prevDate },
+      ],
+    }));
+
+    render(<App />);
+    const sectorNav = await screen.findByLabelText('지출 분류');
+    const billingLog = screen.getByLabelText('결제 로그');
+
+    // 1) 과금 탭에서 지난달(월별) 선택
+    if (prevYear === year) {
+      const grid = within(billingLog).getByRole('group', { name: `${year}년 월 선택` });
+      fireEvent.click(within(grid).getByRole('button', { name: new RegExp(`${prevYear}년 ${prevMon}월`) }));
+    } else {
+      fireEvent.click(within(billingLog).getByRole('button', { name: '이전 연도' }));
+    }
+    expect(screen.getByRole('button', { name: '지난달 트럭 수정' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '이번 달 월정액 수정' })).toBeNull();
+
+    // 2) 굿즈 탭으로 이동해 '전체 기간' 선택
+    fireEvent.click(within(sectorNav).getByRole('button', { name: /굿즈/ }));
+    const goodsLog = screen.getByLabelText('굿즈 구매 로그');
+    fireEvent.click(within(goodsLog).getByRole('button', { name: '전체 기간' }));
+    expect(screen.getByRole('button', { name: '이번 달 스탠드 수정' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '지난달 아트북 수정' })).toBeTruthy();
+
+    // 3) 과금 탭으로 돌아오면 여전히 '월별(지난달)'이 그대로 유지됨
+    fireEvent.click(within(sectorNav).getByRole('button', { name: /과금/ }));
+    expect(screen.getByRole('button', { name: '지난달 트럭 수정' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '이번 달 월정액 수정' })).toBeNull();
+
+    // 4) 새로고침(재마운트) 후에도 과금=지난달, 굿즈=전체 기간이 그대로 복원됨
+    cleanup();
+    render(<App />);
+    expect(await screen.findByRole('button', { name: '지난달 트럭 수정' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '이번 달 월정액 수정' })).toBeNull();
+
+    fireEvent.click(within(screen.getByLabelText('지출 분류')).getByRole('button', { name: /굿즈/ }));
+    expect(screen.getByRole('button', { name: '이번 달 스탠드 수정' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '지난달 아트북 수정' })).toBeTruthy();
   });
 
   it('switches between 월별 (1-12월 grid) and 전체 기간, supports year navigation and cross-month search', async () => {
