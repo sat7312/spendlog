@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   api,
+  BILLING_TYPES,
+  GOODS_TYPES,
   MAX_AMOUNT,
   MAX_NOTE_LENGTH,
   MIN_DATE,
@@ -8,18 +10,29 @@ import {
   SPEND_TYPES,
   toBackup,
   TRUCK_PRICE,
+  type BillingType,
   type EndfieldData,
   type EntryInput,
+  type GoodsType,
   type SpendEntry,
+  type SpendSection,
   type SpendType,
 } from './api';
 
 type ShopItem = {
   id: string;
-  type: SpendType;
+  type: BillingType;
   label: string;
   name: string;
   amount: number;
+  tag: string;
+};
+
+type GoodsQuickItem = {
+  id: string;
+  type: GoodsType;
+  label: string;
+  name: string;
   tag: string;
 };
 
@@ -31,8 +44,16 @@ const QUICK_SHOP: readonly ShopItem[] = [
   { id: 'truck', type: 'originium', label: '오리지늄 1트럭', name: '오리지늄 1트럭', amount: 93000, tag: 'TRUCK' },
 ];
 
+const QUICK_GOODS: readonly GoodsQuickItem[] = [
+  { id: 'stand', type: 'acrylic', label: '아크릴 스탠드', name: '아크릴 스탠드', tag: 'ACRY' },
+  { id: 'keyring', type: 'acrylic', label: '키링 / 배지', name: '키링', tag: 'KEY' },
+  { id: 'figure', type: 'figure', label: '피규어', name: '피규어', tag: 'FIG' },
+  { id: 'apparel', type: 'apparel', label: '의류 / 잡화', name: '의류·잡화', tag: 'WEAR' },
+  { id: 'artbook', type: 'book', label: '아트북 / 음반', name: '아트북', tag: 'MEDIA' },
+];
+
 const CAP_PRESETS = [50_000, 100_000, 200_000, 300_000];
-const emptyData: EndfieldData = { monthlyCap: null, entries: [] };
+const emptyData: EndfieldData = { monthlyCap: null, goodsMonthlyCap: null, entries: [] };
 const typeMeta = Object.fromEntries(SPEND_TYPES.map(t => [t.id, t])) as Record<SpendType, (typeof SPEND_TYPES)[number]>;
 
 const won = (value: number) => value.toLocaleString('ko-KR');
@@ -143,11 +164,12 @@ function MonthlyTrend({ entries, activeMonth, monthlyCap, onPick }: {
 
 export default function App() {
   const [data, setData] = useState<EndfieldData>(emptyData);
+  const [section, setSection] = useState<SpendSection>('billing');
   const [theme, setTheme] = useState<'light' | 'dark'>(savedTheme);
   const [menuOpen, setMenuOpen] = useState(false);
   const [modal, setModal] = useState<'entry' | 'cap' | null>(null);
   const [editing, setEditing] = useState<SpendEntry | null>(null);
-  const [form, setForm] = useState<EntryInput>({ type: 'pack', name: '', amount: 0, date: seoulToday(), note: '' });
+  const [form, setForm] = useState<EntryInput>({ section: 'billing', type: 'pack', name: '', amount: 0, date: seoulToday(), note: '' });
   const [capInput, setCapInput] = useState(0);
   const [monthFilter, setMonthFilter] = useState<string | null>(() => monthKey(seoulToday()));
   const [typeFilter, setTypeFilter] = useState<SpendType | 'all'>('all');
@@ -216,46 +238,56 @@ export default function App() {
     finally { setBusy(false); }
   };
 
+  const isGoods = section === 'goods';
+  const activeTypes = isGoods ? GOODS_TYPES : BILLING_TYPES;
+  const activeCap = isGoods ? data.goodsMonthlyCap : data.monthlyCap;
+
   const now = seoulToday();
   const currentYear = Number(now.slice(0, 4));
   const thisMonth = monthKey(now);
   const lastMonth = shiftMonth(thisMonth, -1);
 
-  // 같은 날짜는 최근 기록 순으로 정렬합니다.
-  const sortedEntries = data.entries
+  // 각 섹션별 누적 합계 (합치지 않고 완전히 분리해 결산합니다)
+  const billingTotal = data.entries.filter(e => e.section === 'billing').reduce((sum, e) => sum + e.amount, 0);
+  const goodsTotal = data.entries.filter(e => e.section === 'goods').reduce((sum, e) => sum + e.amount, 0);
+
+  // 현재 탭(과금 또는 굿즈)에 속한 기록만 정렬해 결산합니다.
+  const sectionEntries = data.entries
     .map((entry, index) => ({ entry, index }))
+    .filter(({ entry }) => entry.section === section)
     .sort((a, b) => b.entry.date.localeCompare(a.entry.date) || b.index - a.index)
     .map(({ entry }) => entry);
 
-  const totalAmount = sortedEntries.reduce((sum, e) => sum + e.amount, 0);
-  const thisMonthEntries = sortedEntries.filter(e => monthKey(e.date) === thisMonth);
+  const totalAmount = sectionEntries.reduce((sum, e) => sum + e.amount, 0);
+  const thisMonthEntries = sectionEntries.filter(e => monthKey(e.date) === thisMonth);
   const thisMonthTotal = thisMonthEntries.reduce((sum, e) => sum + e.amount, 0);
-  const lastMonthTotal = sortedEntries.filter(e => monthKey(e.date) === lastMonth).reduce((sum, e) => sum + e.amount, 0);
+  const lastMonthTotal = sectionEntries.filter(e => monthKey(e.date) === lastMonth).reduce((sum, e) => sum + e.amount, 0);
   const monthDiff = thisMonthTotal - lastMonthTotal;
   const diffText = monthDiff === 0 ? '지난달과 같아요' : `지난달보다 ${money(Math.abs(monthDiff))} ${monthDiff > 0 ? '더' : '덜'}`;
 
   const recentMonths = Array.from({ length: 6 }, (_, i) => shiftMonth(thisMonth, -i));
   const recentAverage = Math.round(
-    sortedEntries.filter(e => recentMonths.includes(monthKey(e.date))).reduce((sum, e) => sum + e.amount, 0) / 6,
+    sectionEntries.filter(e => recentMonths.includes(monthKey(e.date))).reduce((sum, e) => sum + e.amount, 0) / 6,
   );
 
-  const thisMonthMonthly = thisMonthEntries.find(e => e.type === 'monthly') ?? null;
-  const thisMonthPass = thisMonthEntries.find(e => e.type === 'pass') ?? null;
+  const thisMonthMonthly = !isGoods ? (thisMonthEntries.find(e => e.type === 'monthly') ?? null) : null;
+  const thisMonthPass = !isGoods ? (thisMonthEntries.find(e => e.type === 'pass') ?? null) : null;
 
-  const capRatio = data.monthlyCap ? thisMonthTotal / data.monthlyCap : 0;
-  const capPct = data.monthlyCap ? Math.round(capRatio * 100) : 0;
-  const capOver = data.monthlyCap !== null && thisMonthTotal > data.monthlyCap;
-  const capWarn = data.monthlyCap !== null && !capOver && capRatio >= 0.8;
+  const capRatio = activeCap ? thisMonthTotal / activeCap : 0;
+  const capPct = activeCap ? Math.round(capRatio * 100) : 0;
+  const capOver = activeCap !== null && thisMonthTotal > activeCap;
+  const capWarn = activeCap !== null && !capOver && capRatio >= 0.8;
 
-  const typeBreakdown = SPEND_TYPES.map(t => {
-    const amount = sortedEntries.filter(e => e.type === t.id).reduce((sum, e) => sum + e.amount, 0);
+  const typeBreakdown = activeTypes.map(t => {
+    const amount = sectionEntries.filter(e => e.type === t.id).reduce((sum, e) => sum + e.amount, 0);
     return { ...t, amount, pct: totalAmount > 0 ? Math.round((amount / totalAmount) * 100) : 0 };
   });
+  const topBreakdown = [...typeBreakdown].sort((a, b) => b.amount - a.amount)[0];
 
   const trimmedQuery = query.trim();
   const isSearching = trimmedQuery !== '';
-  const latestEntryMonth = sortedEntries[0] ? monthKey(sortedEntries[0].date) : null;
-  const filteredEntries = sortedEntries.filter(e => {
+  const latestEntryMonth = sectionEntries[0] ? monthKey(sectionEntries[0].date) : null;
+  const filteredEntries = sectionEntries.filter(e => {
     if (!isSearching && monthFilter && monthKey(e.date) !== monthFilter) return false;
     if (typeFilter !== 'all' && e.type !== typeFilter) return false;
     if (isSearching) {
@@ -283,30 +315,52 @@ export default function App() {
     }));
   })();
 
+  const switchSection = (next: SpendSection) => {
+    if (next === section) return;
+    setSection(next);
+    setTypeFilter('all');
+  };
+
   const closeModal = () => { setModal(null); setError(''); };
 
-  function openEntry(entry: SpendEntry | null = null, preset?: ShopItem) {
+  function openEntry(entry: SpendEntry | null = null, preset?: { section: SpendSection; type: SpendType; name: string; amount: number }) {
     setError('');
     setEditing(entry);
     if (entry) {
-      setForm({ type: entry.type, name: entry.name, amount: entry.amount, date: entry.date, note: entry.note ?? '' });
+      setForm({ section: entry.section, type: entry.type, name: entry.name, amount: entry.amount, date: entry.date, note: entry.note ?? '' });
     } else if (preset) {
-      setForm({ type: preset.type, name: preset.name, amount: preset.amount, date: now, note: '' });
+      setForm({ section: preset.section, type: preset.type, name: preset.name, amount: preset.amount, date: now, note: '' });
     } else {
-      setForm({ type: typeFilter === 'all' ? 'pack' : typeFilter, name: '', amount: 0, date: now, note: '' });
+      const defaultType: SpendType = typeFilter !== 'all'
+        ? typeFilter
+        : (section === 'goods' ? 'acrylic' : 'pack');
+      setForm({ section, type: defaultType, name: '', amount: 0, date: now, note: '' });
     }
     setModal('entry');
   }
 
+  function changeFormSection(nextSection: SpendSection) {
+    setForm(prev => {
+      if (prev.section === nextSection) return prev;
+      const nextTypes = nextSection === 'goods' ? GOODS_TYPES : BILLING_TYPES;
+      const valid = nextTypes.some(t => t.id === prev.type);
+      return {
+        ...prev,
+        section: nextSection,
+        type: valid ? prev.type : (nextSection === 'goods' ? 'acrylic' : 'pack'),
+      };
+    });
+  }
+
   function openCapModal() {
     setError('');
-    setCapInput(data.monthlyCap ?? 100_000);
+    setCapInput(activeCap ?? 100_000);
     setModal('cap');
   }
 
   async function quickLogRoutine(type: 'monthly' | 'pass', name: string, amount: number) {
     if (await run(
-      () => api.addEntry({ type, name, amount, date: now }),
+      () => api.addEntry({ section: 'billing', type, name, amount, date: now }),
       `${name} ${money(amount)}을 기록했어요`,
     )) {
       if (monthFilter !== null && monthFilter !== thisMonth) setMonthFilter(thisMonth);
@@ -322,16 +376,22 @@ export default function App() {
       setError('금액은 1원부터 10억 원까지 입력해 주세요'); return;
     }
     const payload: EntryInput = {
+      section: form.section,
       type: form.type,
       name: form.name.trim(),
       amount: form.amount,
       date: form.date,
       note: form.note?.trim() || undefined,
     };
-    const toastMsg = editing ? '결제 기록을 수정했어요' : '결제 기록을 추가했어요';
+    const movedSection = payload.section !== section;
+    const targetSectionLabel = payload.section === 'goods' ? '굿즈' : '과금';
+    const toastMsg = editing
+      ? (movedSection ? `‘${targetSectionLabel}’ 탭으로 이동했어요` : '기록을 수정했어요')
+      : (payload.section === 'goods' ? '굿즈 기록을 추가했어요' : '결제 기록을 추가했어요');
     if (await run(() => editing ? api.updateEntry(editing.id, payload) : api.addEntry(payload), toastMsg)) {
+      if (movedSection) { setSection(payload.section); setTypeFilter('all'); }
       if (monthFilter && monthFilter !== monthKey(payload.date)) setMonthFilter(monthKey(payload.date));
-      if (typeFilter !== 'all' && typeFilter !== payload.type) setTypeFilter('all');
+      if (!movedSection && typeFilter !== 'all' && typeFilter !== payload.type) setTypeFilter('all');
       if (trimmedQuery && !`${payload.name} ${payload.note ?? ''}`.toLowerCase().includes(trimmedQuery.toLowerCase())) {
         setQuery('');
       }
@@ -340,8 +400,8 @@ export default function App() {
   }
 
   async function deleteEntry(entry: SpendEntry) {
-    if (!window.confirm('이 결제 기록을 삭제하시겠습니까?')) return;
-    if (await run(() => api.deleteEntry(entry.id), '결제 기록을 삭제했어요')) closeModal();
+    if (!window.confirm('이 기록을 삭제하시겠습니까?')) return;
+    if (await run(() => api.deleteEntry(entry.id), '기록을 삭제했어요')) closeModal();
   }
 
   async function saveCap(event: FormEvent) {
@@ -349,11 +409,13 @@ export default function App() {
     if (!Number.isSafeInteger(capInput) || capInput <= 0 || capInput > MAX_AMOUNT) {
       setError('월 한도는 1원부터 10억 원까지 입력해 주세요'); return;
     }
-    if (await run(() => api.setMonthlyCap(capInput), `월 한도를 ${money(capInput)}으로 설정했어요`)) closeModal();
+    const label = isGoods ? '월 굿즈 한도' : '월 과금 한도';
+    if (await run(() => api.setMonthlyCap(section, capInput), `${label}를 ${money(capInput)}으로 설정했어요`)) closeModal();
   }
 
   async function clearCap() {
-    if (await run(() => api.setMonthlyCap(null), '월 과금 한도를 해제했어요')) closeModal();
+    const label = isGoods ? '월 굿즈 한도' : '월 과금 한도';
+    if (await run(() => api.setMonthlyCap(section, null), `${label}를 해제했어요`)) closeModal();
   }
 
   function exportBackup() {
@@ -397,6 +459,9 @@ export default function App() {
     </li>;
   };
 
+  const formTypes = form.section === 'goods' ? GOODS_TYPES : BILLING_TYPES;
+  const isFormGoods = form.section === 'goods';
+
   return <div id="app">
     <header className="topbar">
       <div className="topbar-row">
@@ -404,11 +469,11 @@ export default function App() {
           <span className="wordmark-mark" aria-hidden="true" />
           <span className="wordmark-brand">ENDFIELD</span>
           <span className="wordmark-sep" aria-hidden="true">//</span>
-          <span className="wordmark-sub">BILLING TERMINAL</span>
+          <span className="wordmark-sub">{isGoods ? 'GOODS LOG' : 'BILLING TERMINAL'}</span>
         </div>
         <div className="topbar-tools">
           <button className="btn btn-primary topbar-add" onClick={() => openEntry()} disabled={locked}>
-            <Icon name="ti-plus" />결제 기록
+            <Icon name="ti-plus" />{isGoods ? '굿즈 기록' : '결제 기록'}
           </button>
           <button className="icon-btn" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
             aria-label={theme === 'light' ? '다크 모드로 전환' : '라이트 모드로 전환'}>
@@ -418,7 +483,9 @@ export default function App() {
             <button className="icon-btn" onClick={() => setMenuOpen(v => !v)} aria-label="메뉴"
               aria-haspopup="menu" aria-expanded={menuOpen}><Icon name="ti-menu-2" /></button>
             {menuOpen && <div className="menu-panel" role="menu">
-              <button role="menuitem" onClick={menuAction(openCapModal)} disabled={locked}><Icon name="ti-gauge" />월 과금 한도 설정</button>
+              <button role="menuitem" onClick={menuAction(openCapModal)} disabled={locked}>
+                <Icon name="ti-gauge" />{isGoods ? '월 굿즈 한도 설정' : '월 과금 한도 설정'}
+              </button>
               <button role="menuitem" onClick={menuAction(exportBackup)} disabled={loadError !== ''}><Icon name="ti-download" />데이터 백업</button>
               <button role="menuitem" onClick={menuAction(() => backupFileRef.current?.click())} disabled={locked}><Icon name="ti-upload" />데이터 복원</button>
             </div>}
@@ -426,6 +493,31 @@ export default function App() {
           <input ref={backupFileRef} type="file" accept=".json,application/json" hidden onChange={e => void restoreBackup(e.target.files?.[0])} />
         </div>
       </div>
+
+      <nav className="sector-bar" aria-label="지출 분류">
+        <div className="sector-tabs">
+          <button
+            type="button"
+            className={`sector-tab ${section === 'billing' ? 'active' : ''}`}
+            aria-current={section === 'billing' ? 'page' : undefined}
+            onClick={() => switchSection('billing')}
+          >
+            <span className="sector-code" aria-hidden="true">01</span>
+            <span className="sector-label">과금</span>
+            <span className="sector-sum">{money(billingTotal)}</span>
+          </button>
+          <button
+            type="button"
+            className={`sector-tab ${section === 'goods' ? 'active' : ''}`}
+            aria-current={section === 'goods' ? 'page' : undefined}
+            onClick={() => switchSection('goods')}
+          >
+            <span className="sector-code" aria-hidden="true">02</span>
+            <span className="sector-label">굿즈</span>
+            <span className="sector-sum">{money(goodsTotal)}</span>
+          </button>
+        </div>
+      </nav>
     </header>
 
     <main id="main">
@@ -435,16 +527,22 @@ export default function App() {
         <button type="button" onClick={() => setError('')} aria-label="오류 닫기">×</button></div>}
 
       <div className="console-grid">
-        {/* 좌측 상단: AIC 결제 요약 + 예산 게이지 + 유형 분포 */}
-        <section className="panel hero-panel" aria-label="과금 요약">
+        {/* 좌측 상단: 섹션별 독립 결산 요약 + 한도 게이지 + 유형 분포 */}
+        <section className="panel hero-panel" aria-label={isGoods ? '굿즈 결산 요약' : '과금 결산 요약'}>
           <div className="panel-head">
             <div>
-              <span className="kicker" aria-hidden="true">AIC BILLING // TOTAL EXPENDITURE</span>
-              <h1 className="panel-title">엔드필드 누적 과금</h1>
+              <span className="kicker" aria-hidden="true">
+                {isGoods ? 'AIC MERCH // GOODS SETTLEMENT' : 'AIC BILLING // TOTAL EXPENDITURE'}
+              </span>
+              <h1 className="panel-title">{isGoods ? '엔드필드 누적 굿즈' : '엔드필드 누적 과금'}</h1>
             </div>
-            <span className="truck-badge" aria-label={`1트럭 93,000원 기준 약 ${trucks(totalAmount)}트럭`}>
-              ≈ {trucks(totalAmount)} 트럭
-            </span>
+            {isGoods ? (
+              <span className="truck-badge">GOODS · {sectionEntries.length}건</span>
+            ) : (
+              <span className="truck-badge" aria-label={`1트럭 93,000원 기준 약 ${trucks(totalAmount)}트럭`}>
+                ≈ {trucks(totalAmount)} 트럭
+              </span>
+            )}
           </div>
 
           <p className="hero-total">
@@ -464,8 +562,8 @@ export default function App() {
               <span className="stat-note">최근 6개월</span>
             </div>
             <div>
-              <dt>결제 횟수</dt>
-              <dd>{sortedEntries.length}회</dd>
+              <dt>{isGoods ? '구매 횟수' : '결제 횟수'}</dt>
+              <dd>{sectionEntries.length}회</dd>
               <span className="stat-note">이번 달 {thisMonthEntries.length}회</span>
             </div>
           </dl>
@@ -473,24 +571,24 @@ export default function App() {
           <div className={`cap-block ${capOver ? 'over' : capWarn ? 'warn' : ''}`}>
             <div className="cap-head">
               <span className="cap-label">
-                이번 달 한도
+                {isGoods ? '이번 달 굿즈 한도' : '이번 달 한도'}
                 {capOver && <span className="cap-alert">초과</span>}
               </span>
               <span className="cap-value">
-                {data.monthlyCap ? `${money(thisMonthTotal)} / ${money(data.monthlyCap)} (${capPct}%)` : '미설정'}
+                {activeCap ? `${money(thisMonthTotal)} / ${money(activeCap)} (${capPct}%)` : '미설정'}
               </span>
               <button type="button" className="link-btn" onClick={openCapModal} disabled={locked}>
-                {data.monthlyCap ? '변경' : '한도 설정'}
+                {activeCap ? '변경' : '한도 설정'}
               </button>
             </div>
-            {data.monthlyCap !== null && (
+            {activeCap !== null && (
               <div className="cap-track" aria-hidden="true">
                 <span className="cap-fill" style={{ width: `${Math.min(100, capRatio * 100)}%` }} />
               </div>
             )}
           </div>
 
-          <div className="breakdown" aria-label="결제 유형 비중">
+          <div className="breakdown" aria-label={isGoods ? '굿즈 유형 비중' : '결제 유형 비중'}>
             <div className="breakdown-track" aria-hidden="true">
               {totalAmount === 0
                 ? <span className="breakdown-empty" />
@@ -516,96 +614,166 @@ export default function App() {
           </div>
         </section>
 
-        {/* 우측 상단: 이번 달 고정 과금 체크 + 상점 퀵 기록 */}
-        <section className="panel quick-panel" aria-label="고정 과금 및 상점 빠른 기록">
-          <div className="panel-head compact">
-            <div>
-              <span className="kicker" aria-hidden="true">MONTHLY PROTOCOL // {thisMonth}</span>
-              <h2 className="panel-title">이번 달 고정 과금</h2>
-            </div>
-          </div>
-
-          <div className="routine-grid">
-            <div className={`routine-card ${thisMonthMonthly ? 'done' : ''}`}>
-              <div className="routine-top">
-                <span className="routine-name"><Icon name="ti-calendar" />월정액</span>
-                <span className="routine-status">{thisMonthMonthly ? '결제 완료' : '미결제'}</span>
-              </div>
-              <div className="routine-bottom">
-                <span className="routine-price">5,900원</span>
-                {thisMonthMonthly
-                  ? <button type="button" className="routine-btn ghost" onClick={() => openEntry(thisMonthMonthly)}>
-                      {formatLogDate(thisMonthMonthly.date, currentYear)} 기록
-                    </button>
-                  : <button type="button" className="routine-btn" disabled={locked}
-                      onClick={() => void quickLogRoutine('monthly', '월정액', 5900)}>바로 기록</button>}
-              </div>
-            </div>
-
-            <div className={`routine-card ${thisMonthPass ? 'done' : ''}`}>
-              <div className="routine-top">
-                <span className="routine-name"><Icon name="ti-ticket" />프로토콜 통행증</span>
-                <span className="routine-status">{thisMonthPass ? '결제 완료' : '미결제'}</span>
-              </div>
-              <div className="routine-bottom">
-                <span className="routine-price">12,000원</span>
-                {thisMonthPass
-                  ? <button type="button" className="routine-btn ghost" onClick={() => openEntry(thisMonthPass)}>
-                      {formatLogDate(thisMonthPass.date, currentYear)} 기록
-                    </button>
-                  : <button type="button" className="routine-btn" disabled={locked}
-                      onClick={() => void quickLogRoutine('pass', '프로토콜 통행증', 12000)}>바로 기록</button>}
-              </div>
-            </div>
-          </div>
-
-          <div className="store-section">
+        {/* 우측 상단: 섹션별 빠른 기록 패널 */}
+        {isGoods ? (
+          <section className="panel quick-panel" aria-label="굿즈 현황 및 빠른 기록">
             <div className="panel-head compact">
-              <h2 className="panel-subtitle">상점 빠른 기록</h2>
-              <span className="kicker" aria-hidden="true">QUICK STORE</span>
+              <div>
+                <span className="kicker" aria-hidden="true">MONTHLY GOODS // {thisMonth}</span>
+                <h2 className="panel-title">이번 달 굿즈 현황</h2>
+              </div>
             </div>
-            <div className="store-grid">
-              {QUICK_SHOP.map(item => (
-                <button key={item.id} type="button" className="store-btn" disabled={locked} onClick={() => openEntry(null, item)}>
-                  <span className="store-top">
-                    <span className="store-tag">{item.tag}</span>
-                    <span className="store-price">{money(item.amount)}</span>
-                  </span>
-                  <span className="store-name">{item.label}</span>
-                </button>
-              ))}
-              <button type="button" className="store-btn custom" disabled={locked} onClick={() => openEntry()}>
-                <span className="store-top">
-                  <span className="store-tag">CUSTOM</span>
-                  <Icon name="ti-plus" />
-                </span>
-                <span className="store-name">직접 금액 입력</span>
-              </button>
-            </div>
-          </div>
-        </section>
 
-        {/* 좌측 하단: 월별 과금 추이 */}
-        <section className="panel trend-panel" aria-label="월별 과금 추이">
+            <div className="routine-grid">
+              <div className={`routine-card ${thisMonthEntries.length > 0 ? 'done' : ''}`}>
+                <div className="routine-top">
+                  <span className="routine-name"><Icon name="ti-sparkles" />이번 달 구매</span>
+                  <span className="routine-status">{thisMonthEntries.length}건</span>
+                </div>
+                <div className="routine-bottom">
+                  <span className="routine-price">{money(thisMonthTotal)}</span>
+                </div>
+              </div>
+
+              <div className="routine-card">
+                <div className="routine-top">
+                  <span className="routine-name"><Icon name="ti-trophy" />최다 지출 유형</span>
+                  <span className="routine-status">{topBreakdown && topBreakdown.amount > 0 ? `${topBreakdown.pct}%` : '-'}</span>
+                </div>
+                <div className="routine-bottom">
+                  <span className="routine-price">{topBreakdown && topBreakdown.amount > 0 ? topBreakdown.label : '기록 없음'}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="store-section">
+              <div className="panel-head compact">
+                <h2 className="panel-subtitle">굿즈 빠른 기록</h2>
+                <span className="kicker" aria-hidden="true">QUICK GOODS</span>
+              </div>
+              <div className="store-grid">
+                {QUICK_GOODS.map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="store-btn"
+                    disabled={locked}
+                    onClick={() => openEntry(null, { section: 'goods', type: item.type, name: item.name, amount: 0 })}
+                  >
+                    <span className="store-top">
+                      <span className="store-tag">{item.tag}</span>
+                      <Icon name={typeMeta[item.type].icon} />
+                    </span>
+                    <span className="store-name">{item.label}</span>
+                  </button>
+                ))}
+                <button type="button" className="store-btn custom" disabled={locked} onClick={() => openEntry()}>
+                  <span className="store-top">
+                    <span className="store-tag">CUSTOM</span>
+                    <Icon name="ti-plus" />
+                  </span>
+                  <span className="store-name">직접 금액 입력</span>
+                </button>
+              </div>
+            </div>
+          </section>
+        ) : (
+          <section className="panel quick-panel" aria-label="고정 과금 및 상점 빠른 기록">
+            <div className="panel-head compact">
+              <div>
+                <span className="kicker" aria-hidden="true">MONTHLY PROTOCOL // {thisMonth}</span>
+                <h2 className="panel-title">이번 달 고정 과금</h2>
+              </div>
+            </div>
+
+            <div className="routine-grid">
+              <div className={`routine-card ${thisMonthMonthly ? 'done' : ''}`}>
+                <div className="routine-top">
+                  <span className="routine-name"><Icon name="ti-calendar" />월정액</span>
+                  <span className="routine-status">{thisMonthMonthly ? '결제 완료' : '미결제'}</span>
+                </div>
+                <div className="routine-bottom">
+                  <span className="routine-price">5,900원</span>
+                  {thisMonthMonthly
+                    ? <button type="button" className="routine-btn ghost" onClick={() => openEntry(thisMonthMonthly)}>
+                        {formatLogDate(thisMonthMonthly.date, currentYear)} 기록
+                      </button>
+                    : <button type="button" className="routine-btn" disabled={locked}
+                        onClick={() => void quickLogRoutine('monthly', '월정액', 5900)}>바로 기록</button>}
+                </div>
+              </div>
+
+              <div className={`routine-card ${thisMonthPass ? 'done' : ''}`}>
+                <div className="routine-top">
+                  <span className="routine-name"><Icon name="ti-ticket" />프로토콜 통행증</span>
+                  <span className="routine-status">{thisMonthPass ? '결제 완료' : '미결제'}</span>
+                </div>
+                <div className="routine-bottom">
+                  <span className="routine-price">12,000원</span>
+                  {thisMonthPass
+                    ? <button type="button" className="routine-btn ghost" onClick={() => openEntry(thisMonthPass)}>
+                        {formatLogDate(thisMonthPass.date, currentYear)} 기록
+                      </button>
+                    : <button type="button" className="routine-btn" disabled={locked}
+                        onClick={() => void quickLogRoutine('pass', '프로토콜 통행증', 12000)}>바로 기록</button>}
+                </div>
+              </div>
+            </div>
+
+            <div className="store-section">
+              <div className="panel-head compact">
+                <h2 className="panel-subtitle">상점 빠른 기록</h2>
+                <span className="kicker" aria-hidden="true">QUICK STORE</span>
+              </div>
+              <div className="store-grid">
+                {QUICK_SHOP.map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="store-btn"
+                    disabled={locked}
+                    onClick={() => openEntry(null, { section: 'billing', type: item.type, name: item.name, amount: item.amount })}
+                  >
+                    <span className="store-top">
+                      <span className="store-tag">{item.tag}</span>
+                      <span className="store-price">{money(item.amount)}</span>
+                    </span>
+                    <span className="store-name">{item.label}</span>
+                  </button>
+                ))}
+                <button type="button" className="store-btn custom" disabled={locked} onClick={() => openEntry()}>
+                  <span className="store-top">
+                    <span className="store-tag">CUSTOM</span>
+                    <Icon name="ti-plus" />
+                  </span>
+                  <span className="store-name">직접 금액 입력</span>
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* 좌측 하단: 월별 추이 (섹션별 분리) */}
+        <section className="panel trend-panel" aria-label={isGoods ? '월별 굿즈 추이' : '월별 과금 추이'}>
           <div className="panel-head compact">
             <div>
               <span className="kicker" aria-hidden="true">MONTHLY TREND</span>
-              <h2 className="panel-title">월별 과금 추이</h2>
+              <h2 className="panel-title">{isGoods ? '월별 굿즈 추이' : '월별 과금 추이'}</h2>
             </div>
             {monthFilter
               ? <button type="button" className="link-btn" onClick={() => setMonthFilter(null)}>전체 기간 보기</button>
               : <span className="panel-hint">막대를 눌러 월별 필터</span>}
           </div>
-          <MonthlyTrend entries={sortedEntries} activeMonth={monthFilter} monthlyCap={data.monthlyCap} onPick={setMonthFilter} />
+          <MonthlyTrend entries={sectionEntries} activeMonth={monthFilter} monthlyCap={activeCap} onPick={setMonthFilter} />
         </section>
 
-        {/* 우측 하단: 결제 로그 */}
-        <section className="panel log-panel" aria-label="결제 로그">
+        {/* 우측 하단: 섹션별 기록 로그 */}
+        <section className="panel log-panel" aria-label={isGoods ? '굿즈 구매 로그' : '결제 로그'}>
           <div className="panel-head compact">
             <div className="log-title-wrap">
-              <span className="kicker" aria-hidden="true">ACQUISITION FEED</span>
+              <span className="kicker" aria-hidden="true">{isGoods ? 'GOODS ACQUISITION' : 'ACQUISITION FEED'}</span>
               <div className="log-title-row">
-                <h2 className="panel-title">결제 로그</h2>
+                <h2 className="panel-title">{isGoods ? '굿즈 구매 로그' : '결제 로그'}</h2>
                 <span className="log-scope">
                   {isSearching ? '전체 기간 검색' : (monthFilter ? formatMonthHeading(monthFilter) : '전체 기간')}
                   {' · '}
@@ -659,10 +827,10 @@ export default function App() {
           </div>
 
           <div className="log-toolbar">
-            <div className="type-pills" role="group" aria-label="결제 유형 필터">
+            <div className="type-pills" role="group" aria-label={isGoods ? '굿즈 유형 필터' : '결제 유형 필터'}>
               <button type="button" className={`type-pill ${typeFilter === 'all' ? 'active' : ''}`}
                 aria-pressed={typeFilter === 'all'} onClick={() => setTypeFilter('all')}>전체</button>
-              {SPEND_TYPES.map(t => (
+              {activeTypes.map(t => (
                 <button key={t.id} type="button" className={`type-pill ${typeFilter === t.id ? 'active' : ''}`}
                   aria-pressed={typeFilter === t.id} onClick={() => setTypeFilter(t.id)}>{t.label}</button>
               ))}
@@ -670,7 +838,8 @@ export default function App() {
             <div className="log-search">
               <Icon name="ti-search" />
               <input type="search" value={query} onChange={e => setQuery(e.target.value)}
-                placeholder="항목명·픽업 메모 검색" aria-label="항목명·픽업 메모 검색" />
+                placeholder={isGoods ? '굿즈명·구매처 메모 검색' : '항목명·픽업 메모 검색'}
+                aria-label={isGoods ? '굿즈명·구매처 메모 검색' : '항목명·픽업 메모 검색'} />
               {query && <button type="button" className="search-clear" onClick={() => setQuery('')} aria-label="검색어 지우기">×</button>}
             </div>
           </div>
@@ -679,15 +848,17 @@ export default function App() {
             <div className="empty-log">
               <p>
                 {hasActiveFilter
-                  ? '조건에 맞는 결제 기록이 없어요.'
-                  : (monthFilter && sortedEntries.length > 0
-                    ? `${formatMonthHeading(monthFilter)}에는 결제 기록이 없어요.`
-                    : '아직 결제 기록이 없어요. 위 고정 과금이나 상점 버튼으로 바로 기록해 보세요.')}
+                  ? '조건에 맞는 기록이 없어요.'
+                  : (monthFilter && sectionEntries.length > 0
+                    ? `${formatMonthHeading(monthFilter)}에는 ${isGoods ? '굿즈 구매' : '결제'} 기록이 없어요.`
+                    : (isGoods
+                      ? '아직 굿즈 구매 기록이 없어요. 위 빠른 기록 버튼으로 첫 굿즈를 적어 보세요.'
+                      : '아직 결제 기록이 없어요. 위 고정 과금이나 상점 버튼으로 바로 기록해 보세요.'))}
               </p>
               <div className="empty-log-actions">
                 {hasActiveFilter ? (
                   <button type="button" className="btn btn-outline" onClick={resetFilters}>필터 초기화</button>
-                ) : (monthFilter && sortedEntries.length > 0 ? (
+                ) : (monthFilter && sectionEntries.length > 0 ? (
                   <>
                     {latestEntryMonth && latestEntryMonth !== monthFilter && (
                       <button type="button" className="btn btn-outline" onClick={() => setMonthFilter(latestEntryMonth)}>
@@ -698,7 +869,7 @@ export default function App() {
                   </>
                 ) : (
                   <button type="button" className="btn btn-outline" onClick={() => openEntry()} disabled={locked}>
-                    <Icon name="ti-plus" />결제 기록
+                    <Icon name="ti-plus" />{isGoods ? '굿즈 기록' : '결제 기록'}
                   </button>
                 ))}
               </div>
@@ -732,17 +903,27 @@ export default function App() {
     {toast && <div className="toast" role="status" aria-live="polite">{toast}</div>}
 
     {modal && <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) closeModal(); }}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={modal === 'entry' ? '결제 기록 편집' : '월 과금 한도 설정'}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={modal === 'entry' ? '기록 편집' : '월 한도 설정'}>
         {modal === 'entry' ? (
           <form onSubmit={e => void saveEntry(e)}>
-            <h2 className="modal-title">{editing ? '결제 기록 수정' : '결제 기록 추가'}</h2>
+            <h2 className="modal-title">{editing ? '기록 수정' : (isFormGoods ? '굿즈 기록 추가' : '결제 기록 추가')}</h2>
             {error && <div className="error-banner modal-error" role="alert">{error}
               <button type="button" onClick={() => setError('')} aria-label="오류 닫기">×</button></div>}
 
             <div className="form-group">
-              <span className="form-label">결제 유형 <span className="form-label-code">TYPE</span></span>
-              <div className="type-selector" role="group" aria-label="결제 유형 선택">
-                {SPEND_TYPES.map(t => (
+              <span className="form-label">분류 <span className="form-label-code">SECTOR</span></span>
+              <div className="section-switch" role="group" aria-label="분류 선택">
+                <button type="button" className={`section-opt ${form.section === 'billing' ? 'selected' : ''}`}
+                  aria-pressed={form.section === 'billing'} onClick={() => changeFormSection('billing')}>과금</button>
+                <button type="button" className={`section-opt ${form.section === 'goods' ? 'selected' : ''}`}
+                  aria-pressed={form.section === 'goods'} onClick={() => changeFormSection('goods')}>굿즈</button>
+              </div>
+            </div>
+
+            <div className="form-group">
+              <span className="form-label">{isFormGoods ? '굿즈 유형' : '결제 유형'} <span className="form-label-code">TYPE</span></span>
+              <div className="type-selector" role="group" aria-label="유형 선택">
+                {formTypes.map(t => (
                   <button key={t.id} type="button" className={`type-opt ${form.type === t.id ? 'selected' : ''}`}
                     aria-pressed={form.type === t.id} onClick={() => setForm(prev => ({ ...prev, type: t.id }))}>
                     <Icon name={t.icon} /><span>{t.label}</span>
@@ -757,16 +938,28 @@ export default function App() {
                 required placeholder="0" autoFocus={!editing} value={form.amount ? won(form.amount) : ''}
                 onChange={e => formatNumericInput(e, amount => setForm(prev => ({ ...prev, amount })))} />
               <div className="amount-helpers">
-                <button type="button" onClick={() => setForm(prev => ({ ...prev, amount: Math.min(MAX_AMOUNT, prev.amount + 10_000) }))}>+1만</button>
-                <button type="button" onClick={() => setForm(prev => ({ ...prev, amount: Math.min(MAX_AMOUNT, prev.amount + 50_000) }))}>+5만</button>
-                <button type="button" onClick={() => setForm(prev => ({ ...prev, amount: TRUCK_PRICE }))}>1트럭 (9.3만)</button>
+                {isFormGoods ? (
+                  <>
+                    <button type="button" onClick={() => setForm(prev => ({ ...prev, amount: Math.min(MAX_AMOUNT, prev.amount + 5_000) }))}>+5천</button>
+                    <button type="button" onClick={() => setForm(prev => ({ ...prev, amount: Math.min(MAX_AMOUNT, prev.amount + 10_000) }))}>+1만</button>
+                    <button type="button" onClick={() => setForm(prev => ({ ...prev, amount: Math.min(MAX_AMOUNT, prev.amount + 30_000) }))}>+3만</button>
+                    <button type="button" onClick={() => setForm(prev => ({ ...prev, amount: Math.min(MAX_AMOUNT, prev.amount + 50_000) }))}>+5만</button>
+                  </>
+                ) : (
+                  <>
+                    <button type="button" onClick={() => setForm(prev => ({ ...prev, amount: Math.min(MAX_AMOUNT, prev.amount + 10_000) }))}>+1만</button>
+                    <button type="button" onClick={() => setForm(prev => ({ ...prev, amount: Math.min(MAX_AMOUNT, prev.amount + 50_000) }))}>+5만</button>
+                    <button type="button" onClick={() => setForm(prev => ({ ...prev, amount: TRUCK_PRICE }))}>1트럭 (9.3만)</button>
+                  </>
+                )}
               </div>
             </div>
 
             <div className="form-row">
               <div className="form-group">
                 <label className="form-label" htmlFor="entry-name">항목명</label>
-                <input className="form-input" id="entry-name" maxLength={120} required placeholder="예: 헤드헌팅 조합, 오리지늄 1트럭"
+                <input className="form-input" id="entry-name" maxLength={120} required
+                  placeholder={isFormGoods ? '예: 관리자 아크릴 스탠드, 아트북' : '예: 헤드헌팅 조합, 오리지늄 1트럭'}
                   value={form.name} onChange={e => setForm(prev => ({ ...prev, name: e.target.value }))} />
               </div>
               <div className="form-group">
@@ -778,9 +971,10 @@ export default function App() {
 
             <div className="form-group">
               <label className="form-label" htmlFor="entry-note">
-                픽업 / 메모 (선택) <span className="form-label-code">TAG</span>
+                {isFormGoods ? '구매처 / 메모 (선택)' : '픽업 / 메모 (선택)'} <span className="form-label-code">TAG</span>
               </label>
-              <input className="form-input" id="entry-note" maxLength={MAX_NOTE_LENGTH} placeholder="예: 픽업 배너, 초회 2배, 전용 무기"
+              <input className="form-input" id="entry-note" maxLength={MAX_NOTE_LENGTH}
+                placeholder={isFormGoods ? '예: 공식 스토어, 팝업스토어, 예약 구매' : '예: 픽업 배너, 초회 2배, 전용 무기'}
                 value={form.note ?? ''} onChange={e => setForm(prev => ({ ...prev, note: e.target.value }))} />
             </div>
 
@@ -792,10 +986,14 @@ export default function App() {
           </form>
         ) : (
           <form onSubmit={e => void saveCap(e)}>
-            <h2 className="modal-title">월 과금 한도 설정</h2>
+            <h2 className="modal-title">{isGoods ? '월 굿즈 한도 설정' : '월 과금 한도 설정'}</h2>
             {error && <div className="error-banner modal-error" role="alert">{error}
               <button type="button" onClick={() => setError('')} aria-label="오류 닫기">×</button></div>}
-            <p className="modal-desc">이번 달 과금이 설정한 한도를 넘으면 게이지와 월별 차트에 초과 표시가 뜹니다.</p>
+            <p className="modal-desc">
+              {isGoods
+                ? '이번 달 굿즈 지출이 설정한 한도를 넘으면 게이지와 월별 차트에 초과 표시가 뜹니다.'
+                : '이번 달 과금이 설정한 한도를 넘으면 게이지와 월별 차트에 초과 표시가 뜹니다.'}
+            </p>
 
             <div className="form-group">
               <label className="form-label" htmlFor="monthly-cap">월 한도 (원)</label>
@@ -810,7 +1008,7 @@ export default function App() {
             </div>
 
             <div className="modal-actions">
-              {data.monthlyCap !== null && (
+              {activeCap !== null && (
                 <button className="btn btn-text-danger modal-delete" type="button" onClick={() => void clearCap()} disabled={locked}>한도 해제</button>
               )}
               <button className="btn btn-outline" type="button" onClick={closeModal}>취소</button>

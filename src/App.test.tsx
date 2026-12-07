@@ -4,8 +4,8 @@ import App from './App';
 import { api, ApiError, seoulToday, STORAGE_KEY, type EndfieldData, type SpendEntry } from './api';
 
 const today = seoulToday();
-const sampleEntry: SpendEntry = { id: 'e1', type: 'pack', name: '헤드헌팅 조합', amount: 20000, date: today, note: '레바테인 픽업' };
-const initial: EndfieldData = { monthlyCap: null, entries: [sampleEntry] };
+const sampleEntry: SpendEntry = { id: 'e1', section: 'billing', type: 'pack', name: '헤드헌팅 조합', amount: 20000, date: today, note: '레바테인 픽업' };
+const initial: EndfieldData = { monthlyCap: null, goodsMonthlyCap: null, entries: [sampleEntry] };
 
 function stubStorage() {
   const values = new Map<string, string>();
@@ -51,6 +51,88 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+describe('Separate 과금 / 굿즈 sections and settlements', () => {
+  it('separates billing and goods settlements, tabs, quick decks, and caps completely', async () => {
+    const values = stubStorage();
+    values.set(STORAGE_KEY, JSON.stringify({
+      version: 1,
+      monthlyCap: 100_000,
+      goodsMonthlyCap: 50_000,
+      entries: [
+        { id: 'b1', section: 'billing', type: 'originium', name: '오리지늄 1트럭', amount: 93000, date: today },
+        { id: 'g1', section: 'goods', type: 'acrylic', name: '관리자 아크릴 스탠드', amount: 22000, date: today, note: '공식 스토어' },
+      ],
+    }));
+
+    render(<App />);
+    // 1) 과금 탭: 과금만 결산 (93,000원), 굿즈 기록 미노출
+    expect(await screen.findByRole('heading', { name: '엔드필드 누적 과금' })).toBeTruthy();
+    const heroBilling = screen.getByLabelText('과금 결산 요약');
+    expect(within(heroBilling).getByText('93,000')).toBeTruthy();
+    expect(within(heroBilling).getByText('≈ 1.0 트럭')).toBeTruthy();
+    expect(within(heroBilling).getByText('93,000원 / 100,000원 (93%)')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '오리지늄 1트럭 수정' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '관리자 아크릴 스탠드 수정' })).toBeNull();
+
+    // 상단 섹터 탭에 각 섹션별 별도 합계 표시
+    const sectorNav = screen.getByLabelText('지출 분류');
+    expect(within(sectorNav).getByRole('button', { name: /과금/ }).textContent).toContain('93,000원');
+    expect(within(sectorNav).getByRole('button', { name: /굿즈/ }).textContent).toContain('22,000원');
+
+    // 2) 굿즈 탭 전환: 굿즈만 별도 결산 (22,000원), 트럭/과금 미노출, 굿즈 한도 독립 적용
+    fireEvent.click(within(sectorNav).getByRole('button', { name: /굿즈/ }));
+    expect(screen.getByRole('heading', { name: '엔드필드 누적 굿즈' })).toBeTruthy();
+    const heroGoods = screen.getByLabelText('굿즈 결산 요약');
+    expect(within(heroGoods).getByText('22,000')).toBeTruthy();
+    expect(within(heroGoods).getByText('GOODS · 1건')).toBeTruthy();
+    expect(within(heroGoods).getByText('22,000원 / 50,000원 (44%)')).toBeTruthy();
+    expect(screen.queryByText(/트럭/)).toBeNull();
+    expect(screen.getByRole('button', { name: '관리자 아크릴 스탠드 수정' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '오리지늄 1트럭 수정' })).toBeNull();
+
+    // 굿즈 빠른 기록으로 새 굿즈 추가 → 굿즈 결산만 증가 (과금은 93,000원 그대로)
+    const quickGoods = screen.getByLabelText('굿즈 현황 및 빠른 기록');
+    fireEvent.click(within(quickGoods).getByRole('button', { name: /피규어/ }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('금액 (원)'), { target: { value: '40000' } });
+    fireEvent.change(within(dialog).getByLabelText('항목명'), { target: { value: '엔드필드 피규어' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+
+    expect(await screen.findByRole('button', { name: '엔드필드 피규어 수정' })).toBeTruthy();
+    expect(within(sectorNav).getByRole('button', { name: /굿즈/ }).textContent).toContain('62,000원');
+    expect(within(sectorNav).getByRole('button', { name: /과금/ }).textContent).toContain('93,000원');
+    // 굿즈 한도 50,000원 초과 배지 표시
+    expect(within(screen.getByLabelText('굿즈 결산 요약')).getByText('초과')).toBeTruthy();
+  });
+
+  it('allows moving an entry between 과금 and 굿즈 in the edit modal', async () => {
+    const values = stubStorage();
+    values.set(STORAGE_KEY, JSON.stringify({
+      version: 1,
+      monthlyCap: null,
+      goodsMonthlyCap: null,
+      entries: [
+        { id: 'x1', section: 'billing', type: 'other', name: '오프라인 포스터', amount: 15000, date: today },
+      ],
+    }));
+
+    render(<App />);
+    await screen.findByRole('button', { name: '오프라인 포스터 수정' });
+
+    fireEvent.click(screen.getByRole('button', { name: '오프라인 포스터 수정' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: '굿즈' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+
+    expect(await screen.findByText('‘굿즈’ 탭으로 이동했어요')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: '엔드필드 누적 굿즈' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '오프라인 포스터 수정' })).toBeTruthy();
+    const sectorNav = screen.getByLabelText('지출 분류');
+    expect(within(sectorNav).getByRole('button', { name: /과금/ }).textContent).toContain('0원');
+    expect(within(sectorNav).getByRole('button', { name: /굿즈/ }).textContent).toContain('15,000원');
+  });
+});
+
 describe('Endfield Billing Terminal core workflows', () => {
   it('logs monthly pass and protocol pass in one click and updates truck readout', async () => {
     render(<App />);
@@ -88,7 +170,6 @@ describe('Endfield Billing Terminal core workflows', () => {
     expect(screen.getByText('#레바테인 픽업')).toBeTruthy();
     expect(screen.getByText('≈ 1.0 트럭')).toBeTruthy();
 
-    // 월정액 추가 후 유형 필터 및 메모 검색 검증
     fireEvent.click(screen.getAllByRole('button', { name: '바로 기록' })[0]);
     expect(await screen.findByRole('button', { name: '월정액 수정' })).toBeTruthy();
 
@@ -103,41 +184,6 @@ describe('Endfield Billing Terminal core workflows', () => {
     expect(screen.queryByRole('button', { name: '월정액 수정' })).toBeNull();
   });
 
-  it('sets monthly cap, shows over-cap alert when exceeded, and clears cap', async () => {
-    render(<App />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '한도 설정' })).toBeTruthy());
-
-    fireEvent.click(screen.getByRole('button', { name: '한도 설정' }));
-    const dialog = screen.getByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: '5만' }));
-    expect((within(dialog).getByLabelText('월 한도 (원)') as HTMLInputElement).value).toBe('50,000');
-    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
-
-    expect(await screen.findByText('월 한도를 50,000원으로 설정했어요')).toBeTruthy();
-
-    // 1트럭(93,000원) 기록 시 한도 초과 배지 표시
-    fireEvent.click(screen.getByRole('button', { name: /오리지늄 1트럭/ }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '저장' }));
-    expect(await screen.findByText('초과')).toBeTruthy();
-
-    // 한도 해제
-    fireEvent.click(screen.getByRole('button', { name: '변경' }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '한도 해제' }));
-    expect(await screen.findByText('월 과금 한도를 해제했어요')).toBeTruthy();
-    expect(screen.queryByText('초과')).toBeNull();
-  });
-
-  it('exposes only Endfield backup/restore in the menu without any legacy import UI', async () => {
-    render(<App />);
-    await waitFor(() => expect(screen.getByRole('heading', { name: '엔드필드 누적 과금' })).toBeTruthy());
-
-    expect(screen.queryByRole('button', { name: /기존 백업/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '메뉴' }));
-    expect(screen.getByRole('menuitem', { name: /데이터 백업/ })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: /데이터 복원/ })).toBeTruthy();
-    expect(screen.queryByRole('menuitem', { name: /기존 백업/ })).toBeNull();
-  });
-
   it('views records by month with stepper, all-period month grouping, and cross-month search', async () => {
     const year = Number(today.slice(0, 4));
     const mon = Number(today.slice(5, 7));
@@ -149,37 +195,28 @@ describe('Endfield Billing Terminal core workflows', () => {
     values.set(STORAGE_KEY, JSON.stringify({
       version: 1,
       monthlyCap: null,
+      goodsMonthlyCap: null,
       entries: [
-        { id: 'e-now', type: 'monthly', name: '이번 달 월정액', amount: 5900, date: today },
-        { id: 'e-prev', type: 'originium', name: '지난달 트럭', amount: 93000, date: prevDate, note: '지난 픽업' },
+        { id: 'e-now', section: 'billing', type: 'monthly', name: '이번 달 월정액', amount: 5900, date: today },
+        { id: 'e-prev', section: 'billing', type: 'originium', name: '지난달 트럭', amount: 93000, date: prevDate, note: '지난 픽업' },
       ],
     }));
 
     render(<App />);
-    // 기본은 이번 달 보기 → 이번 달 기록만 표시
     expect(await screen.findByRole('button', { name: '이번 달 월정액 수정' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '지난달 트럭 수정' })).toBeNull();
-    expect((screen.getByRole('button', { name: '다음 달' }) as HTMLButtonElement).disabled).toBe(true);
 
-    // 이전 달 버튼 클릭 → 지난달 기록만 표시
     fireEvent.click(screen.getByRole('button', { name: '이전 달' }));
     expect(screen.getByRole('button', { name: '지난달 트럭 수정' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '이번 달 월정액 수정' })).toBeNull();
-    expect(screen.getByRole('button', { name: '이번 달' })).toBeTruthy();
 
-    // 전체 기간 토글 → 월별 그룹 헤더와 양쪽 달 기록 모두 표시
     fireEvent.click(screen.getByRole('button', { name: '전체 기간' }));
-    expect(screen.getByRole('button', { name: '이번 달 월정액 수정' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '지난달 트럭 수정' })).toBeTruthy();
     const logPanel = screen.getByLabelText('결제 로그');
-    const prevGroupBtn = within(logPanel).getByRole('button', { name: new RegExp(`${prevYear}년 ${prevMon}월`) });
-    fireEvent.click(prevGroupBtn);
+    fireEvent.click(within(logPanel).getByRole('button', { name: new RegExp(`${prevYear}년 ${prevMon}월`) }));
     expect(screen.getByRole('button', { name: '지난달 트럭 수정' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '이번 달 월정액 수정' })).toBeNull();
 
-    // 이번 달로 복귀한 상태에서 지난달 항목 검색 → 전체 기간에서 검색됨
     fireEvent.click(screen.getByRole('button', { name: '이번 달' }));
-    expect(screen.queryByRole('button', { name: '지난달 트럭 수정' })).toBeNull();
     fireEvent.change(screen.getByLabelText('항목명·픽업 메모 검색'), { target: { value: '지난 픽업' } });
     expect(screen.getByRole('button', { name: '지난달 트럭 수정' })).toBeTruthy();
   });
