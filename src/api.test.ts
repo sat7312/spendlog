@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api, ApiError, BACKUP_APP, DEFAULT_GOODS_PRESETS, STORAGE_KEY, toBackup, type EndfieldBackup, type EntryInput } from './api';
+import { api, ApiError, BACKUP_APP, DEFAULT_BILLING_PRESETS, DEFAULT_GOODS_PRESETS, STORAGE_KEY, toBackup, type EndfieldBackup, type EntryInput } from './api';
 
 type Failing = 'getItem' | 'setItem';
 
@@ -25,6 +25,7 @@ const VALID_BACKUP: EndfieldBackup = {
   version: 1,
   monthlyCap: 150_000,
   goodsMonthlyCap: 80_000,
+  billingPresets: [{ id: 'bp1', type: 'monthly', name: '월정액', amount: 5900 }],
   goodsPresets: [{ id: 'p1', type: 'acrylic', name: '아크릴 스탠드', amount: 22000 }],
   entries: [
     { id: 'old-1', section: 'billing', type: 'monthly', name: '월정액', amount: 5900, date: '2026-06-01' },
@@ -63,6 +64,7 @@ describe('reading, writing, and CRUD', () => {
     await expect(api.data()).resolves.toEqual({
       monthlyCap: null,
       goodsMonthlyCap: null,
+      billingPresets: DEFAULT_BILLING_PRESETS,
       goodsPresets: DEFAULT_GOODS_PRESETS,
       entries: [],
     });
@@ -97,23 +99,32 @@ describe('reading, writing, and CRUD', () => {
     await expect(api.data()).resolves.toEqual({
       monthlyCap: null,
       goodsMonthlyCap: null,
+      billingPresets: DEFAULT_BILLING_PRESETS,
       goodsPresets: DEFAULT_GOODS_PRESETS,
       entries: [],
     });
   });
 
-  it('adds, updates, and deletes custom goods presets', async () => {
-    const created = await api.addGoodsPreset({ type: 'book', name: '  공식 설정집  ', amount: 38000 });
+  it('adds, updates, and deletes both default and custom presets in billing and goods', async () => {
+    // 기존 과금 기본 프리셋 수정 및 삭제
+    const updatedDefault = await api.updatePreset('billing', 'bp-monthly', { type: 'monthly', name: '월정액 (PC)', amount: 5500 });
+    expect(updatedDefault).toEqual({ id: 'bp-monthly', type: 'monthly', name: '월정액 (PC)', amount: 5500 });
+    await api.deletePreset('billing', 'bp-starter');
+    expect((await api.data()).billingPresets.some(p => p.id === 'bp-starter')).toBe(false);
+
+    // 굿즈 프리셋 추가·수정·삭제
+    const created = await api.addPreset('goods', { type: 'book', name: '  공식 설정집  ', amount: 38000 });
     expect(created).toMatchObject({ type: 'book', name: '공식 설정집', amount: 38000 });
 
-    const updated = await api.updateGoodsPreset(created.id, { type: 'acrylic', name: '아크릴 코스터' });
+    const updated = await api.updatePreset('goods', created.id, { type: 'acrylic', name: '아크릴 코스터' });
     expect(updated).toEqual({ id: created.id, type: 'acrylic', name: '아크릴 코스터' });
     expect('amount' in updated).toBe(false);
 
-    await api.deleteGoodsPreset(created.id);
+    await api.deletePreset('goods', created.id);
     expect((await api.data()).goodsPresets.some(p => p.id === created.id)).toBe(false);
-    await expect(api.deleteGoodsPreset('missing')).rejects.toMatchObject({ status: 404 });
-    await expect(api.addGoodsPreset({ type: 'originium' as never, name: '잘못된 유형' })).rejects.toThrow('지원하지 않는 결제 유형입니다');
+    await expect(api.deletePreset('goods', 'missing')).rejects.toMatchObject({ status: 404 });
+    await expect(api.addPreset('goods', { type: 'originium', name: '잘못된 유형' })).rejects.toThrow('지원하지 않는 결제 유형입니다');
+    await expect(api.addPreset('billing', { type: 'acrylic', name: '잘못된 유형' })).rejects.toThrow('지원하지 않는 결제 유형입니다');
   });
 
   it('automatically classifies pre-split stored entries without section field', async () => {

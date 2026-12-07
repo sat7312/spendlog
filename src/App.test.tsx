@@ -1,13 +1,14 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
-import { api, ApiError, DEFAULT_GOODS_PRESETS, seoulToday, STORAGE_KEY, type EndfieldData, type SpendEntry } from './api';
+import { api, ApiError, DEFAULT_BILLING_PRESETS, DEFAULT_GOODS_PRESETS, seoulToday, STORAGE_KEY, type EndfieldData, type SpendEntry } from './api';
 
 const today = seoulToday();
 const sampleEntry: SpendEntry = { id: 'e1', section: 'billing', type: 'pack', name: '헤드헌팅 조합', amount: 20000, date: today, note: '레바테인 픽업' };
 const initial: EndfieldData = {
   monthlyCap: null,
   goodsMonthlyCap: null,
+  billingPresets: DEFAULT_BILLING_PRESETS.map(p => ({ ...p })),
   goodsPresets: DEFAULT_GOODS_PRESETS.map(p => ({ ...p })),
   entries: [sampleEntry],
 };
@@ -26,7 +27,7 @@ function stubStorage() {
 type Call = { method: string; name: string };
 const methods = {
   addEntry: 'POST', updateEntry: 'PUT', deleteEntry: 'DELETE',
-  addGoodsPreset: 'POST', updateGoodsPreset: 'PUT', deleteGoodsPreset: 'DELETE',
+  addPreset: 'POST', updatePreset: 'PUT', deletePreset: 'DELETE',
   setMonthlyCap: 'PUT', restore: 'PUT',
 } as const;
 
@@ -174,6 +175,34 @@ describe('Separate 과금 / 굿즈 sections and settlements', () => {
     const entryDialog = screen.getByRole('dialog');
     expect((within(entryDialog).getByLabelText('항목명') as HTMLInputElement).value).toBe('공식 설정집');
     expect((within(entryDialog).getByLabelText('금액 (원)') as HTMLInputElement).value).toBe('45,000');
+  });
+
+  it('allows editing and deleting existing default presets on the 과금 tab as well', async () => {
+    render(<App />);
+    const quickStore = await screen.findByLabelText('상점 빠른 기록');
+    fireEvent.click(within(quickStore).getByRole('button', { name: '편집' }));
+
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('heading', { name: '과금 빠른 기록 관리' })).toBeTruthy();
+
+    // 기존 기본 항목 '월정액' 수정
+    fireEvent.click(within(dialog).getByRole('button', { name: '월정액 수정' }));
+    fireEvent.change(within(dialog).getByLabelText('이름'), { target: { value: '월정액 (공식)' } });
+    fireEvent.change(within(dialog).getByLabelText('기본 금액 (선택)'), { target: { value: '5500' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    expect(await screen.findByText('빠른 기록을 수정했어요')).toBeTruthy();
+
+    // 기존 기본 항목 '장비 특가 패키지' 삭제
+    fireEvent.click(within(dialog).getByRole('button', { name: '장비 특가 패키지 삭제' }));
+    expect(await screen.findByText('빠른 기록을 삭제했어요')).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '닫기' }));
+
+    expect(within(quickStore).queryByRole('button', { name: /장비 특가 패키지/ })).toBeNull();
+    fireEvent.click(within(quickStore).getByRole('button', { name: /월정액 \(공식\)/ }));
+    const entryDialog = screen.getByRole('dialog');
+    expect((within(entryDialog).getByLabelText('항목명') as HTMLInputElement).value).toBe('월정액 (공식)');
+    expect((within(entryDialog).getByLabelText('금액 (원)') as HTMLInputElement).value).toBe('5,500');
   });
 });
 
