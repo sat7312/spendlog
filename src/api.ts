@@ -17,8 +17,8 @@ export const STORAGE_KEY = 'spendlog_data';
 const VERSION = 1;
 const ICONS = ['ti-device-gamepad-2', 'ti-palette', 'ti-plane', 'ti-music', 'ti-book', 'ti-camera',
   'ti-run', 'ti-trophy', 'ti-pizza', 'ti-shirt', 'ti-ball-football', 'ti-headphones'];
-const MIN_DATE = '2000-01-01';
-const MAX_AMOUNT = 1_000_000_000;
+export const MIN_DATE = '2000-01-01';
+export const MAX_AMOUNT = 1_000_000_000;
 const DUPLICATE_CATEGORY_NAME = '이미 있는 카테고리 이름입니다';
 const STORAGE_UNAVAILABLE = '브라우저 저장소에 접근할 수 없습니다. 브라우저 설정을 확인한 뒤 다시 불러와 주세요';
 const STORAGE_CORRUPTED = '저장된 데이터가 손상되었거나 지원하지 않는 형식입니다. 기존 값은 보존했습니다';
