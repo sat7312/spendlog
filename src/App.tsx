@@ -32,7 +32,7 @@ const QUICK_SHOP: readonly ShopItem[] = [
 ];
 
 const CAP_PRESETS = [50_000, 100_000, 200_000, 300_000];
-const emptyData: EndfieldData = { monthlyCap: null, legacyImported: false, entries: [] };
+const emptyData: EndfieldData = { monthlyCap: null, entries: [] };
 const typeMeta = Object.fromEntries(SPEND_TYPES.map(t => [t.id, t])) as Record<SpendType, (typeof SPEND_TYPES)[number]>;
 
 const won = (value: number) => value.toLocaleString('ko-KR');
@@ -164,7 +164,6 @@ export default function App() {
   const toastTimer = useRef<number | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const backupFileRef = useRef<HTMLInputElement>(null);
-  const legacyFileRef = useRef<HTMLInputElement>(null);
 
   const showToast = (message: string) => {
     setToast(message);
@@ -195,16 +194,14 @@ export default function App() {
     return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('mousedown', onClick); };
   }, []);
 
-  const run = async <T,>(action: () => Promise<T>, successToast?: string | ((result: T) => string)) => {
+  const run = async (action: () => Promise<unknown>, successToast?: string) => {
     if (locked) return false;
     setBusy(true); setError('');
-    let result: T;
-    try { result = await action(); }
+    try { await action(); }
     catch (e) { setError(errorMessage(e, '요청에 실패했습니다')); setBusy(false); return false; }
     try {
       await load();
-      const message = typeof successToast === 'function' ? successToast(result) : successToast;
-      if (message) showToast(message);
+      if (successToast) showToast(successToast);
     }
     catch (e) {
       setLoadError(`변경 사항은 반영되었지만 목록을 새로 불러오지 못했습니다. (${errorMessage(e, '요청에 실패했습니다')})`);
@@ -362,19 +359,6 @@ export default function App() {
     finally { if (backupFileRef.current) backupFileRef.current.value = ''; }
   }
 
-  async function importLegacyBackup(file?: File) {
-    if (!file) return;
-    try {
-      const parsed: unknown = JSON.parse(await file.text());
-      if (!window.confirm('기존 SpendLog 백업 JSON을 엔드필드 형식으로 1회 이관합니다. 완료 후 기존 형식 불러오기는 비활성화됩니다. 계속하시겠습니까?')) return;
-      await run(
-        () => api.importLegacyOnce(parsed),
-        res => `기존 기록 ${res.importedCount}건을 이관했어요 (기존 백업 연결 해제됨)`,
-      );
-    } catch (e) { setError(e instanceof Error ? e.message : '파일을 읽지 못했습니다'); }
-    finally { if (legacyFileRef.current) legacyFileRef.current.value = ''; }
-  }
-
   const menuAction = (action: () => void) => () => { setMenuOpen(false); action(); };
   const resetFilters = () => { setMonthFilter(null); setTypeFilter('all'); setQuery(''); };
 
@@ -402,13 +386,9 @@ export default function App() {
               <button role="menuitem" onClick={menuAction(openCapModal)} disabled={locked}><Icon name="ti-gauge" />월 과금 한도 설정</button>
               <button role="menuitem" onClick={menuAction(exportBackup)} disabled={loadError !== ''}><Icon name="ti-download" />데이터 백업</button>
               <button role="menuitem" onClick={menuAction(() => backupFileRef.current?.click())} disabled={locked}><Icon name="ti-upload" />데이터 복원</button>
-              {!data.legacyImported && <button role="menuitem" className="menu-legacy" onClick={menuAction(() => legacyFileRef.current?.click())} disabled={locked}>
-                <Icon name="ti-file-import" />기존 백업 가져오기 (1회)
-              </button>}
             </div>}
           </div>
           <input ref={backupFileRef} type="file" accept=".json,application/json" hidden onChange={e => void restoreBackup(e.target.files?.[0])} />
-          {!data.legacyImported && <input ref={legacyFileRef} type="file" accept=".json,application/json" hidden onChange={e => void importLegacyBackup(e.target.files?.[0])} />}
         </div>
       </div>
     </header>
@@ -418,18 +398,6 @@ export default function App() {
         <button className="error-action" onClick={() => void reload()} disabled={busy}>다시 불러오기</button></div>}
       {!modal && error && <div className="error-banner" role="alert">{error}
         <button type="button" onClick={() => setError('')} aria-label="오류 닫기">×</button></div>}
-
-      {!data.legacyImported && data.entries.length === 0 && (
-        <section className="legacy-banner" aria-label="기존 백업 1회 이관">
-          <div className="legacy-banner-copy">
-            <span className="kicker">LEGACY MIGRATION // 1회 한정</span>
-            <p>기존 SpendLog 가계부 백업 JSON이 있다면 처음 한 번만 불러올 수 있습니다. 불러오기가 완료되면 기존 형식 연결은 해제됩니다.</p>
-          </div>
-          <button className="btn btn-outline" onClick={() => legacyFileRef.current?.click()} disabled={locked}>
-            <Icon name="ti-file-import" />기존 백업 1회 불러오기
-          </button>
-        </section>
-      )}
 
       <div className="console-grid">
         {/* 좌측 상단: AIC 결제 요약 + 예산 게이지 + 유형 분포 */}

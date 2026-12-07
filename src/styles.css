@@ -51,7 +51,6 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .menu-panel button{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border:0;border-radius:2px;background:none;cursor:pointer;font-size:14px;text-align:left;transition:background .12s}
 .menu-panel button:hover:not(:disabled){background:var(--hover)}
 .menu-panel i{font-size:17px;color:var(--t2)}
-.menu-legacy{margin-top:4px;padding-top:10px;border-top:1px solid var(--rule);color:var(--ink);font-weight:500}
 
 /* 공통 버튼·텍스트 */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:40px;padding:0 16px;border-radius:2px;border:1px solid transparent;cursor:pointer;font-size:14px;font-weight:500;transition:background .12s,color .12s,border-color .12s,opacity .12s}
@@ -67,10 +66,6 @@ button:disabled{opacity:.42;cursor:not-allowed}
 
 /* 본문 및 터미널 그리드 */
 #main{max-width:calc(var(--w) + var(--gutter) * 2);margin:0 auto;padding:22px var(--gutter) 84px}
-
-.legacy-banner{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:14px 18px;margin-bottom:18px;background:var(--surface);border:1px solid var(--rule);border-left:3px solid var(--accent);border-radius:2px}
-.legacy-banner-copy{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
-.legacy-banner p{font-size:13px;color:var(--t2)}
 
 .console-grid{display:grid;grid-template-columns:1fr;gap:18px;align-items:start}
 

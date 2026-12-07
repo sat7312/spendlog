@@ -5,7 +5,7 @@ import { api, ApiError, seoulToday, STORAGE_KEY, type EndfieldData, type SpendEn
 
 const today = seoulToday();
 const sampleEntry: SpendEntry = { id: 'e1', type: 'pack', name: '헤드헌팅 조합', amount: 20000, date: today, note: '레바테인 픽업' };
-const initial: EndfieldData = { monthlyCap: null, legacyImported: true, entries: [sampleEntry] };
+const initial: EndfieldData = { monthlyCap: null, entries: [sampleEntry] };
 
 function stubStorage() {
   const values = new Map<string, string>();
@@ -21,7 +21,7 @@ function stubStorage() {
 type Call = { method: string; name: string };
 const methods = {
   addEntry: 'POST', updateEntry: 'PUT', deleteEntry: 'DELETE',
-  setMonthlyCap: 'PUT', restore: 'PUT', importLegacyOnce: 'POST',
+  setMonthlyCap: 'PUT', restore: 'PUT',
 } as const;
 
 function stubServer(options: { get: ('current' | Error)[]; mutation?: (call: Call) => unknown }) {
@@ -127,43 +127,15 @@ describe('Endfield Billing Terminal core workflows', () => {
     expect(screen.queryByText('초과')).toBeNull();
   });
 
-  it('imports legacy SpendLog JSON once and permanently removes legacy import UI afterward', async () => {
+  it('exposes only Endfield backup/restore in the menu without any legacy import UI', async () => {
     render(<App />);
-    expect(await screen.findByRole('button', { name: '기존 백업 1회 불러오기' })).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('heading', { name: '엔드필드 누적 과금' })).toBeTruthy());
 
-    // 메뉴에서도 1회 이관 항목 확인
+    expect(screen.queryByRole('button', { name: /기존 백업/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '메뉴' }));
-    expect(screen.getByRole('menuitem', { name: /기존 백업 가져오기 \(1회\)/ })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '메뉴' }));
-
-    const legacyJson = {
-      categories: [
-        { id: 'c1', name: '월정액', icon: 'ti-calendar' },
-        { id: 'c2', name: '오리지늄 충전', icon: 'ti-diamond' },
-      ],
-      records: [
-        { id: 'r1', category: 'c1', name: '월정액', amount: 5900, date: today },
-        { id: 'r2', category: 'c2', name: '오리지늄 1트럭', amount: 93000, date: today },
-      ],
-    };
-    const fileInputs = document.querySelectorAll<HTMLInputElement>('input[type="file"]');
-    const legacyInput = fileInputs[1];
-    const file = new File([JSON.stringify(legacyJson)], 'legacy.json', { type: 'application/json' });
-    fireEvent.change(legacyInput, { target: { files: [file] } });
-
-    expect(await screen.findByText(/기존 기록 2건을 이관했어요/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: '오리지늄 1트럭 수정' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: '기존 백업 1회 불러오기' })).toBeNull();
-
-    // 메뉴에서도 영구 제거됨
-    fireEvent.click(screen.getByRole('button', { name: '메뉴' }));
+    expect(screen.getByRole('menuitem', { name: /데이터 백업/ })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: /데이터 복원/ })).toBeTruthy();
     expect(screen.queryByRole('menuitem', { name: /기존 백업/ })).toBeNull();
-
-    // 재마운트 후에도 영구 제거 상태 유지
-    cleanup();
-    render(<App />);
-    expect(await screen.findByRole('button', { name: '오리지늄 1트럭 수정' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: '기존 백업 1회 불러오기' })).toBeNull();
   });
 });
 

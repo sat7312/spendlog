@@ -10,7 +10,6 @@ export type SpendEntry = {
 export type EntryInput = Omit<SpendEntry, 'id'>;
 export type EndfieldData = {
   monthlyCap: number | null;
-  legacyImported: boolean;
   entries: SpendEntry[];
 };
 export type EndfieldBackup = {
@@ -135,12 +134,11 @@ function read(): EndfieldData {
   let raw: string | null;
   try { raw = storage().getItem(STORAGE_KEY); }
   catch (e) { if (e instanceof ApiError) throw e; throw new ApiError(STORAGE_UNAVAILABLE, 503); }
-  if (raw === null) return { monthlyCap: null, legacyImported: false, entries: [] };
+  if (raw === null) return { monthlyCap: null, entries: [] };
 
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw corrupted(); }
   if (!isObject(parsed) || parsed.version !== VERSION
-      || typeof parsed.legacyImported !== 'boolean'
       || !(parsed.monthlyCap === null || (typeof parsed.monthlyCap === 'number' && Number.isSafeInteger(parsed.monthlyCap) && parsed.monthlyCap >= 1 && parsed.monthlyCap <= MAX_AMOUNT))
       || !Array.isArray(parsed.entries)) throw corrupted();
 
@@ -164,7 +162,7 @@ function read(): EndfieldData {
     if (item.note && item.note.trim()) entry.note = item.note.trim();
     entries.push(entry);
   }
-  return { monthlyCap: parsed.monthlyCap, legacyImported: parsed.legacyImported, entries };
+  return { monthlyCap: parsed.monthlyCap, entries };
 }
 
 /** 전체 데이터를 한 번에 저장합니다. 실패하면 기존 저장값은 그대로 남습니다. */
@@ -172,7 +170,6 @@ function write(data: EndfieldData) {
   const raw = JSON.stringify({
     version: VERSION,
     monthlyCap: data.monthlyCap,
-    legacyImported: data.legacyImported,
     entries: data.entries,
   });
   try { storage().setItem(STORAGE_KEY, raw); }
@@ -213,17 +210,7 @@ function entryFields(input: EntryInput): Omit<SpendEntry, 'id'> {
   return fields;
 }
 
-/** 기존 SpendLog 카테고리명과 항목명을 바탕으로 엔드필드 결제 유형을 분류합니다. */
-function classifyLegacy(categoryName: string, recordName: string): SpendType {
-  const text = `${categoryName} ${recordName}`.toLowerCase();
-  if (/월정액|월간|monthly/.test(text)) return 'monthly';
-  if (/통행증|패스|pass/.test(text)) return 'pass';
-  if (/오리지늄|트럭|충전|originium|truck/.test(text)) return 'originium';
-  if (/패키지|조합|무기고|장비|헤드헌팅|pack/.test(text)) return 'pack';
-  return 'other';
-}
-
-function parseEndfieldBackup(input: unknown): { monthlyCap: number | null; entries: SpendEntry[] } {
+function parseEndfieldBackup(input: unknown): EndfieldData {
   if (!isObject(input) || input.app !== BACKUP_APP || input.version !== VERSION || !Array.isArray(input.entries)) {
     throw badRequest('올바른 엔드필드 백업 파일이 아닙니다');
   }
@@ -240,39 +227,6 @@ function parseEndfieldBackup(input: unknown): { monthlyCap: number | null; entri
     return { id: newId(), ...fields };
   });
   return { monthlyCap: cap, entries };
-}
-
-function parseLegacyBackup(input: unknown): SpendEntry[] {
-  if (!isObject(input) || !Array.isArray(input.categories) || !Array.isArray(input.records)) {
-    throw badRequest('올바른 기존 SpendLog 백업 파일이 아닙니다');
-  }
-  const categoryNameById = new Map<string, string>();
-  for (const c of input.categories) {
-    if (!isObject(c)) throw badRequest('올바른 카테고리 데이터가 아닙니다');
-    const id = required(c.id, '카테고리 ID');
-    const name = required(c.name, '카테고리 이름');
-    if (categoryNameById.has(id)) throw badRequest('카테고리 ID가 중복되었습니다');
-    categoryNameById.set(id, name);
-  }
-  return input.records.map(r => {
-    if (!isObject(r)) throw badRequest('올바른 기록 데이터가 아닙니다');
-    const catName = typeof r.category === 'string' ? categoryNameById.get(r.category) : undefined;
-    if (!catName) throw badRequest('기록의 카테고리를 찾을 수 없습니다');
-    const name = required(r.name, '항목명');
-    const type = classifyLegacy(catName, name);
-    const entry: SpendEntry = {
-      id: newId(),
-      type,
-      name,
-      amount: amount(r.amount),
-      date: date(r.date),
-    };
-    if (type === 'other') {
-      const note = catName.slice(0, MAX_NOTE_LENGTH).trim();
-      if (note) entry.note = note;
-    }
-    return entry;
-  });
 }
 
 export function toBackup(data: EndfieldData): EndfieldBackup {
@@ -310,26 +264,8 @@ export const api = {
     return { next: { ...data, monthlyCap: nextCap }, result: nextCap };
   }),
   /** 엔드필드 전용 백업 파일로 전체 데이터를 복원합니다. */
-  restore: (input: unknown) => update(data => {
-    const parsed = parseEndfieldBackup(input);
-    const next: EndfieldData = {
-      monthlyCap: parsed.monthlyCap,
-      legacyImported: data.legacyImported,
-      entries: parsed.entries,
-    };
+  restore: (input: unknown) => update(() => {
+    const next = parseEndfieldBackup(input);
     return { next, result: copy(next) };
-  }),
-  /** 기존 가계부 형식(categories/records) 백업을 처음 한 번만 이관하고 이후 연결을 영구 해제합니다. */
-  importLegacyOnce: (input: unknown) => update(data => {
-    if (data.legacyImported) {
-      throw new ApiError('기존 가계부 백업 불러오기는 한 번만 사용할 수 있습니다', 409);
-    }
-    const imported = parseLegacyBackup(input);
-    const next: EndfieldData = {
-      ...data,
-      legacyImported: true,
-      entries: [...data.entries, ...imported],
-    };
-    return { next, result: { importedCount: imported.length, data: copy(next) } };
   }),
 };
