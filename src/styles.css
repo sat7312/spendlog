@@ -160,7 +160,7 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .store-btn{display:flex;flex-direction:column;gap:5px;padding:10px 12px;background:var(--bg);border:1px solid var(--rule);border-radius:2px;cursor:pointer;text-align:left;transition:border-color .12s,background .12s,box-shadow .12s}
 .store-btn:hover:not(:disabled){border-color:var(--ink);background:var(--surface);box-shadow:inset 3px 0 0 0 var(--accent)}
 .store-top{display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%}
-.store-tag{font-family:var(--mono);font-size:10px;font-weight:600;letter-spacing:.06em;color:var(--t3)}
+.store-badge{height:20px;padding:0 6px;font-size:10px}
 .store-price{font-family:var(--mono);font-size:12px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
 .store-name{font-size:13px;font-weight:500;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .store-btn.custom{border-style:dashed;color:var(--t2)}

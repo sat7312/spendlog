@@ -211,6 +211,12 @@ describe('Endfield Billing Terminal core workflows', () => {
     render(<App />);
     const quickStore = await screen.findByLabelText('상점 빠른 기록');
     expect(screen.queryByText('이번 달 고정 과금')).toBeNull();
+    // 영문 코드(SUB/PASS) 대신 로그와 동일한 색상 한국어 유형 배지 표시
+    expect(within(quickStore).queryByText('SUB')).toBeNull();
+    expect(within(quickStore).queryByText('PASS')).toBeNull();
+    expect(quickStore.querySelector('.store-badge.type-tag-monthly')?.textContent).toBe('월정액');
+    expect(quickStore.querySelector('.store-badge.type-tag-pass')?.textContent).toBe('패스');
+    expect(quickStore.querySelector('.store-badge.type-tag-originium')?.textContent).toBe('오리지늄');
 
     // 월정액 빠른 기록 클릭 → 5,900원 자동 입력 후 저장
     fireEvent.click(within(quickStore).getByRole('button', { name: /월정액/ }));

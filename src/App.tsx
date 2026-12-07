@@ -829,7 +829,7 @@ export default function App() {
                     onClick={() => openEntry(null, { section: 'goods', type: item.type, name: item.name, amount: item.amount ?? 0 })}
                   >
                     <span className="store-top">
-                      <span className="store-tag">{typeMeta[item.type].code}</span>
+                      <span className={`type-badge store-badge type-tag-${item.type}`}>{typeMeta[item.type].label}</span>
                       {item.amount ? <span className="store-price">{money(item.amount)}</span> : <Icon name={typeMeta[item.type].icon} />}
                     </span>
                     <span className="store-name">{item.name}</span>
@@ -837,7 +837,7 @@ export default function App() {
                 ))}
                 <button type="button" className="store-btn custom" disabled={locked} onClick={() => openEntry()}>
                   <span className="store-top">
-                    <span className="store-tag">CUSTOM</span>
+                    <span className="type-badge store-badge type-tag-other">직접 입력</span>
                     <Icon name="ti-plus" />
                   </span>
                   <span className="store-name">직접 금액 입력</span>
@@ -870,7 +870,7 @@ export default function App() {
                   onClick={() => openEntry(null, { section: 'billing', type: item.type, name: item.name, amount: item.amount ?? 0 })}
                 >
                   <span className="store-top">
-                    <span className="store-tag">{typeMeta[item.type].code}</span>
+                    <span className={`type-badge store-badge type-tag-${item.type}`}>{typeMeta[item.type].label}</span>
                     {item.amount ? <span className="store-price">{money(item.amount)}</span> : <Icon name={typeMeta[item.type].icon} />}
                   </span>
                   <span className="store-name">{item.name}</span>
@@ -878,7 +878,7 @@ export default function App() {
               ))}
               <button type="button" className="store-btn custom" disabled={locked} onClick={() => openEntry()}>
                 <span className="store-top">
-                  <span className="store-tag">CUSTOM</span>
+                  <span className="type-badge store-badge type-tag-other">직접 입력</span>
                   <Icon name="ti-plus" />
                 </span>
                 <span className="store-name">직접 금액 입력</span>
