@@ -27,7 +27,7 @@ function stubStorage() {
 type Call = { method: string; name: string };
 const methods = {
   addEntry: 'POST', updateEntry: 'PUT', deleteEntry: 'DELETE',
-  addPreset: 'POST', updatePreset: 'PUT', deletePreset: 'DELETE',
+  addPreset: 'POST', updatePreset: 'PUT', deletePreset: 'DELETE', reorderPresets: 'PUT',
   setMonthlyCap: 'PUT', restore: 'PUT',
 } as const;
 
@@ -220,13 +220,45 @@ describe('Endfield Billing Terminal core workflows', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
     expect(await screen.findByRole('button', { name: '월정액 수정' })).toBeTruthy();
 
-    // 프로토콜 통행증 빠른 기록 클릭 → 12,000원 자동 입력 후 저장
-    fireEvent.click(within(quickStore).getByRole('button', { name: /프로토콜 통행증/ }));
+    // 패스 빠른 기록 클릭 → 12,000원 자동 입력 후 저장 (라벨이 '통행증'이 아닌 '패스')
+    expect(screen.queryByText('통행증')).toBeNull();
+    fireEvent.click(within(quickStore).getByRole('button', { name: /패스/ }));
     dialog = screen.getByRole('dialog');
     expect((within(dialog).getByLabelText('금액 (원)') as HTMLInputElement).value).toBe('12,000');
     fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
-    expect(await screen.findByRole('button', { name: '프로토콜 통행증 수정' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: '패스 수정' })).toBeTruthy();
     expect(screen.getByText('≈ 0.2 트럭')).toBeTruthy();
+  });
+
+  it('reorders quick presets via drag-and-drop on the dashboard and inside the preset modal', async () => {
+    render(<App />);
+    const quickStore = await screen.findByLabelText('상점 빠른 기록');
+
+    // 1) 대시보드 빠른 기록에서 '오리지늄 1트럭'을 '월정액' 위로 드래그 앤 드롭
+    const truckBtn = within(quickStore).getByRole('button', { name: /오리지늄 1트럭/ });
+    const monthlyBtn = within(quickStore).getByRole('button', { name: /월정액/ });
+    fireEvent.dragStart(truckBtn);
+    fireEvent.dragOver(monthlyBtn);
+    fireEvent.drop(monthlyBtn);
+    fireEvent.dragEnd(truckBtn);
+
+    await waitFor(() => {
+      const names = Array.from(quickStore.querySelectorAll('.store-btn:not(.custom) .store-name')).map(el => el.textContent);
+      expect(names[0]).toBe('오리지늄 1트럭');
+      expect(names[1]).toBe('월정액');
+    });
+
+    // 2) 관리 모달 안에서도 드래그 앤 드롭과 방향키로 순서 변경
+    fireEvent.click(within(quickStore).getByRole('button', { name: '편집' }));
+    const dialog = screen.getByRole('dialog');
+    const firstHandle = within(dialog).getByRole('button', { name: '오리지늄 1트럭 순서 이동' });
+    fireEvent.keyDown(firstHandle, { key: 'ArrowDown' });
+
+    await waitFor(() => {
+      const modalNames = Array.from(dialog.querySelectorAll('.preset-item-name')).map(el => el.textContent);
+      expect(modalNames[0]).toBe('월정액');
+      expect(modalNames[1]).toBe('오리지늄 1트럭');
+    });
   });
 
   it('opens quick store item prefilled, saves with pickup note, and filters by type and note', async () => {
