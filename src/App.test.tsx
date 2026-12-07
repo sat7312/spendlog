@@ -1,11 +1,16 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
-import { api, ApiError, seoulToday, STORAGE_KEY, type EndfieldData, type SpendEntry } from './api';
+import { api, ApiError, DEFAULT_GOODS_PRESETS, seoulToday, STORAGE_KEY, type EndfieldData, type SpendEntry } from './api';
 
 const today = seoulToday();
 const sampleEntry: SpendEntry = { id: 'e1', section: 'billing', type: 'pack', name: '헤드헌팅 조합', amount: 20000, date: today, note: '레바테인 픽업' };
-const initial: EndfieldData = { monthlyCap: null, goodsMonthlyCap: null, entries: [sampleEntry] };
+const initial: EndfieldData = {
+  monthlyCap: null,
+  goodsMonthlyCap: null,
+  goodsPresets: DEFAULT_GOODS_PRESETS.map(p => ({ ...p })),
+  entries: [sampleEntry],
+};
 
 function stubStorage() {
   const values = new Map<string, string>();
@@ -21,6 +26,7 @@ function stubStorage() {
 type Call = { method: string; name: string };
 const methods = {
   addEntry: 'POST', updateEntry: 'PUT', deleteEntry: 'DELETE',
+  addGoodsPreset: 'POST', updateGoodsPreset: 'PUT', deleteGoodsPreset: 'DELETE',
   setMonthlyCap: 'PUT', restore: 'PUT',
 } as const;
 
@@ -130,6 +136,44 @@ describe('Separate 과금 / 굿즈 sections and settlements', () => {
     const sectorNav = screen.getByLabelText('지출 분류');
     expect(within(sectorNav).getByRole('button', { name: /과금/ }).textContent).toContain('0원');
     expect(within(sectorNav).getByRole('button', { name: /굿즈/ }).textContent).toContain('15,000원');
+  });
+
+  it('allows adding, editing, and deleting goods quick presets with optional default price', async () => {
+    render(<App />);
+    const sectorNav = await screen.findByLabelText('지출 분류');
+    fireEvent.click(within(sectorNav).getByRole('button', { name: /굿즈/ }));
+
+    const quickGoods = screen.getByLabelText('굿즈 현황 및 빠른 기록');
+    fireEvent.click(within(quickGoods).getByRole('button', { name: '편집' }));
+
+    const dialog = screen.getByRole('dialog');
+    // 1) 새 굿즈 빠른 기록 추가 (기본 금액 포함)
+    fireEvent.click(within(dialog).getByRole('button', { name: '도서·음반' }));
+    fireEvent.change(within(dialog).getByLabelText('이름'), { target: { value: '공식 설정집' } });
+    fireEvent.change(within(dialog).getByLabelText('기본 금액 (선택)'), { target: { value: '45000' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '추가' }));
+    expect(await screen.findByText('빠른 기록을 추가했어요')).toBeTruthy();
+
+    // 2) 기존 빠른 기록 수정
+    fireEvent.click(within(dialog).getByRole('button', { name: '피규어 수정' }));
+    fireEvent.change(within(dialog).getByLabelText('이름'), { target: { value: '스케일 피규어' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    expect(await screen.findByText('빠른 기록을 수정했어요')).toBeTruthy();
+
+    // 3) 기존 빠른 기록 삭제
+    fireEvent.click(within(dialog).getByRole('button', { name: '의류 / 잡화 삭제' }));
+    expect(await screen.findByText('빠른 기록을 삭제했어요')).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '닫기' }));
+
+    // 변경사항이 굿즈 빠른 기록 그리드에 즉시 반영되고, 기본 금액이 설정된 프리셋 클릭 시 금액까지 자동 입력
+    expect(within(quickGoods).queryByRole('button', { name: /의류 \/ 잡화/ })).toBeNull();
+    expect(within(quickGoods).getByRole('button', { name: /스케일 피규어/ })).toBeTruthy();
+
+    fireEvent.click(within(quickGoods).getByRole('button', { name: /공식 설정집/ }));
+    const entryDialog = screen.getByRole('dialog');
+    expect((within(entryDialog).getByLabelText('항목명') as HTMLInputElement).value).toBe('공식 설정집');
+    expect((within(entryDialog).getByLabelText('금액 (원)') as HTMLInputElement).value).toBe('45,000');
   });
 });
 

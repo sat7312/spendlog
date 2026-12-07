@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api, ApiError, BACKUP_APP, STORAGE_KEY, toBackup, type EndfieldBackup, type EntryInput } from './api';
+import { api, ApiError, BACKUP_APP, DEFAULT_GOODS_PRESETS, STORAGE_KEY, toBackup, type EndfieldBackup, type EntryInput } from './api';
 
 type Failing = 'getItem' | 'setItem';
 
@@ -25,6 +25,7 @@ const VALID_BACKUP: EndfieldBackup = {
   version: 1,
   monthlyCap: 150_000,
   goodsMonthlyCap: 80_000,
+  goodsPresets: [{ id: 'p1', type: 'acrylic', name: '아크릴 스탠드', amount: 22000 }],
   entries: [
     { id: 'old-1', section: 'billing', type: 'monthly', name: '월정액', amount: 5900, date: '2026-06-01' },
     { id: 'old-2', section: 'billing', type: 'originium', name: '오리지늄 1트럭', amount: 93000, date: '2026-06-02', note: '픽업' },
@@ -59,7 +60,12 @@ afterEach(() => {
 
 describe('reading, writing, and CRUD', () => {
   it('starts empty without writing anything', async () => {
-    await expect(api.data()).resolves.toEqual({ monthlyCap: null, goodsMonthlyCap: null, entries: [] });
+    await expect(api.data()).resolves.toEqual({
+      monthlyCap: null,
+      goodsMonthlyCap: null,
+      goodsPresets: DEFAULT_GOODS_PRESETS,
+      entries: [],
+    });
     expect(storage.setItem).not.toHaveBeenCalled();
   });
 
@@ -88,7 +94,26 @@ describe('reading, writing, and CRUD', () => {
     expect('note' in moved).toBe(false);
 
     await api.deleteEntry(added.id);
-    await expect(api.data()).resolves.toEqual({ monthlyCap: null, goodsMonthlyCap: null, entries: [] });
+    await expect(api.data()).resolves.toEqual({
+      monthlyCap: null,
+      goodsMonthlyCap: null,
+      goodsPresets: DEFAULT_GOODS_PRESETS,
+      entries: [],
+    });
+  });
+
+  it('adds, updates, and deletes custom goods presets', async () => {
+    const created = await api.addGoodsPreset({ type: 'book', name: '  공식 설정집  ', amount: 38000 });
+    expect(created).toMatchObject({ type: 'book', name: '공식 설정집', amount: 38000 });
+
+    const updated = await api.updateGoodsPreset(created.id, { type: 'acrylic', name: '아크릴 코스터' });
+    expect(updated).toEqual({ id: created.id, type: 'acrylic', name: '아크릴 코스터' });
+    expect('amount' in updated).toBe(false);
+
+    await api.deleteGoodsPreset(created.id);
+    expect((await api.data()).goodsPresets.some(p => p.id === created.id)).toBe(false);
+    await expect(api.deleteGoodsPreset('missing')).rejects.toMatchObject({ status: 404 });
+    await expect(api.addGoodsPreset({ type: 'originium' as never, name: '잘못된 유형' })).rejects.toThrow('지원하지 않는 결제 유형입니다');
   });
 
   it('automatically classifies pre-split stored entries without section field', async () => {

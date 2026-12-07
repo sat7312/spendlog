@@ -12,10 +12,18 @@ export type SpendEntry = {
   date: string;
   note?: string;
 };
+export type GoodsPreset = {
+  id: string;
+  type: GoodsType;
+  name: string;
+  amount?: number;
+};
+export type GoodsPresetInput = Omit<GoodsPreset, 'id'>;
 export type EntryInput = Omit<SpendEntry, 'id'>;
 export type EndfieldData = {
   monthlyCap: number | null;
   goodsMonthlyCap: number | null;
+  goodsPresets: GoodsPreset[];
   entries: SpendEntry[];
 };
 export type EndfieldBackup = {
@@ -23,6 +31,7 @@ export type EndfieldBackup = {
   version: 1;
   monthlyCap: number | null;
   goodsMonthlyCap: number | null;
+  goodsPresets: GoodsPreset[];
   entries: SpendEntry[];
 };
 
@@ -49,6 +58,15 @@ export const GOODS_TYPES: readonly TypeMeta<GoodsType>[] = [
   { id: 'goods-other', label: '기타 굿즈', code: 'ETC', icon: 'ti-dots' },
 ];
 
+export const DEFAULT_GOODS_PRESETS: readonly GoodsPreset[] = [
+  { id: 'gp-stand', type: 'acrylic', name: '아크릴 스탠드' },
+  { id: 'gp-keyring', type: 'acrylic', name: '키링 / 배지' },
+  { id: 'gp-figure', type: 'figure', name: '피규어' },
+  { id: 'gp-apparel', type: 'apparel', name: '의류 / 잡화' },
+  { id: 'gp-artbook', type: 'book', name: '아트북 / 음반' },
+];
+const defaultGoodsPresets = (): GoodsPreset[] => DEFAULT_GOODS_PRESETS.map(p => ({ ...p }));
+
 export const SPEND_TYPES: readonly TypeMeta[] = [...BILLING_TYPES, ...GOODS_TYPES];
 const BILLING_TYPE_SET = new Set<string>(BILLING_TYPES.map(t => t.id));
 const GOODS_TYPE_SET = new Set<string>(GOODS_TYPES.map(t => t.id));
@@ -59,6 +77,7 @@ const VERSION = 1;
 export const MIN_DATE = '2000-01-01';
 export const MAX_AMOUNT = 1_000_000_000;
 export const MAX_NOTE_LENGTH = 80;
+export const MAX_PRESET_NAME_LENGTH = 60;
 export const TRUCK_PRICE = 93_000;
 
 const STORAGE_UNAVAILABLE = '브라우저 저장소에 접근할 수 없습니다. 브라우저 설정을 확인한 뒤 다시 불러와 주세요';
@@ -198,12 +217,48 @@ function newId(): string {
   catch { throw new ApiError('새 ID를 만들지 못했습니다. 최신 브라우저에서 다시 시도해 주세요', 500); }
 }
 
+function presetFields(input: GoodsPresetInput): Omit<GoodsPreset, 'id'> {
+  const type = spendTypeFor('goods', input?.type) as GoodsType;
+  const trimmed = typeof input?.name === 'string' ? input.name.trim() : '';
+  if (trimmed.length < 1 || trimmed.length > MAX_PRESET_NAME_LENGTH) {
+    throw badRequest(`빠른 기록 이름을 1~${MAX_PRESET_NAME_LENGTH}자로 입력해 주세요`);
+  }
+  const fields: Omit<GoodsPreset, 'id'> = { type, name: trimmed };
+  if (input?.amount !== undefined && input?.amount !== null) {
+    fields.amount = amount(input.amount);
+  }
+  return fields;
+}
+
+function parseStoredPresets(raw: unknown): GoodsPreset[] | null {
+  if (raw === undefined) return defaultGoodsPresets();
+  if (!Array.isArray(raw)) return null;
+  const presets: GoodsPreset[] = [];
+  const ids = new Set<string>();
+  for (const item of raw) {
+    if (!isObject(item) || typeof item.id !== 'string' || item.id === '' || ids.has(item.id)
+        || typeof item.type !== 'string' || !GOODS_TYPE_SET.has(item.type)
+        || typeof item.name !== 'string' || item.name.trim() === '' || item.name.trim().length > MAX_PRESET_NAME_LENGTH) {
+      return null;
+    }
+    if (item.amount !== undefined
+        && (typeof item.amount !== 'number' || !Number.isSafeInteger(item.amount) || item.amount < 1 || item.amount > MAX_AMOUNT)) {
+      return null;
+    }
+    ids.add(item.id);
+    const preset: GoodsPreset = { id: item.id, type: item.type as GoodsType, name: item.name.trim() };
+    if (item.amount !== undefined) preset.amount = item.amount;
+    presets.push(preset);
+  }
+  return presets;
+}
+
 /** 저장된 엔드필드 전용 데이터를 읽어 검증합니다. 값이 없으면 빈 상태를 돌려줍니다. */
 function read(): EndfieldData {
   let raw: string | null;
   try { raw = storage().getItem(STORAGE_KEY); }
   catch (e) { if (e instanceof ApiError) throw e; throw new ApiError(STORAGE_UNAVAILABLE, 503); }
-  if (raw === null) return { monthlyCap: null, goodsMonthlyCap: null, entries: [] };
+  if (raw === null) return { monthlyCap: null, goodsMonthlyCap: null, goodsPresets: defaultGoodsPresets(), entries: [] };
 
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw corrupted(); }
@@ -211,6 +266,9 @@ function read(): EndfieldData {
       || !isValidStoredCap(parsed.monthlyCap)
       || (parsed.goodsMonthlyCap !== undefined && !isValidStoredCap(parsed.goodsMonthlyCap))
       || !Array.isArray(parsed.entries)) throw corrupted();
+
+  const goodsPresets = parseStoredPresets(parsed.goodsPresets);
+  if (goodsPresets === null) throw corrupted();
 
   const entries: SpendEntry[] = [];
   const ids = new Set<string>();
@@ -238,6 +296,7 @@ function read(): EndfieldData {
   return {
     monthlyCap: parsed.monthlyCap,
     goodsMonthlyCap: parsed.goodsMonthlyCap ?? null,
+    goodsPresets,
     entries,
   };
 }
@@ -248,6 +307,7 @@ function write(data: EndfieldData) {
     version: VERSION,
     monthlyCap: data.monthlyCap,
     goodsMonthlyCap: data.goodsMonthlyCap,
+    goodsPresets: data.goodsPresets,
     entries: data.entries,
   });
   try { storage().setItem(STORAGE_KEY, raw); }
@@ -276,6 +336,12 @@ function findEntry(data: EndfieldData, id: string): SpendEntry {
   return found;
 }
 
+function findGoodsPreset(data: EndfieldData, id: string): GoodsPreset {
+  const found = data.goodsPresets.find(p => p.id === id);
+  if (!found) throw notFound('굿즈 빠른 기록');
+  return found;
+}
+
 function entryFields(input: EntryInput): Omit<SpendEntry, 'id'> {
   const section = spendSection(input?.section);
   const note = optionalNote(input?.note);
@@ -296,6 +362,23 @@ function parseEndfieldBackup(input: unknown): EndfieldData {
   }
   const cap = monthlyCap(input.monthlyCap ?? null);
   const goodsCap = monthlyCap(input.goodsMonthlyCap ?? null);
+  let goodsPresets: GoodsPreset[];
+  if (input.goodsPresets === undefined) {
+    goodsPresets = defaultGoodsPresets();
+  } else {
+    if (!Array.isArray(input.goodsPresets)) throw badRequest('올바른 굿즈 빠른 기록 데이터가 아닙니다');
+    goodsPresets = input.goodsPresets.map(item => {
+      if (!isObject(item)) throw badRequest('올바른 굿즈 빠른 기록 데이터가 아닙니다');
+      return {
+        id: newId(),
+        ...presetFields({
+          type: item.type as GoodsType,
+          name: item.name as string,
+          amount: item.amount as number | undefined,
+        }),
+      };
+    });
+  }
   const entries = input.entries.map(item => {
     if (!isObject(item)) throw badRequest('올바른 결제 기록 데이터가 아닙니다');
     const name = required(item.name, '항목명');
@@ -313,7 +396,7 @@ function parseEndfieldBackup(input: unknown): EndfieldData {
     if (note) entry.note = note;
     return entry;
   });
-  return { monthlyCap: cap, goodsMonthlyCap: goodsCap, entries };
+  return { monthlyCap: cap, goodsMonthlyCap: goodsCap, goodsPresets, entries };
 }
 
 export function toBackup(data: EndfieldData): EndfieldBackup {
@@ -322,6 +405,7 @@ export function toBackup(data: EndfieldData): EndfieldBackup {
     version: VERSION,
     monthlyCap: data.monthlyCap,
     goodsMonthlyCap: data.goodsMonthlyCap,
+    goodsPresets: copy(data.goodsPresets),
     entries: copy(data.entries),
   };
 }
@@ -344,6 +428,25 @@ export const api = {
     findEntry(data, id);
     return {
       next: { ...data, entries: data.entries.filter(e => e.id !== id) },
+      result: undefined,
+    };
+  }),
+  addGoodsPreset: (input: GoodsPresetInput) => update(data => {
+    const preset: GoodsPreset = { id: newId(), ...presetFields(input) };
+    return { next: { ...data, goodsPresets: [...data.goodsPresets, preset] }, result: copy(preset) };
+  }),
+  updateGoodsPreset: (id: string, input: GoodsPresetInput) => update(data => {
+    findGoodsPreset(data, id);
+    const preset: GoodsPreset = { id, ...presetFields(input) };
+    return {
+      next: { ...data, goodsPresets: data.goodsPresets.map(p => p.id === id ? preset : p) },
+      result: copy(preset),
+    };
+  }),
+  deleteGoodsPreset: (id: string) => update<void>(data => {
+    findGoodsPreset(data, id);
+    return {
+      next: { ...data, goodsPresets: data.goodsPresets.filter(p => p.id !== id) },
       result: undefined,
     };
   }),
