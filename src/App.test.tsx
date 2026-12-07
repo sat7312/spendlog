@@ -184,12 +184,14 @@ describe('Endfield Billing Terminal core workflows', () => {
     expect(screen.queryByRole('button', { name: '월정액 수정' })).toBeNull();
   });
 
-  it('views records by month with stepper, all-period month grouping, and cross-month search', async () => {
+  it('switches between 월별 (1-12월 grid) and 전체 기간, supports year navigation and cross-month search', async () => {
     const year = Number(today.slice(0, 4));
     const mon = Number(today.slice(5, 7));
     const prevDate = new Date(Date.UTC(year, mon - 2, 10)).toISOString().slice(0, 10);
     const prevYear = Number(prevDate.slice(0, 4));
     const prevMon = Number(prevDate.slice(5, 7));
+    const olderYear = year - 1;
+    const olderDate = `${olderYear}-03-15`;
 
     const values = stubStorage();
     values.set(STORAGE_KEY, JSON.stringify({
@@ -199,24 +201,48 @@ describe('Endfield Billing Terminal core workflows', () => {
       entries: [
         { id: 'e-now', section: 'billing', type: 'monthly', name: '이번 달 월정액', amount: 5900, date: today },
         { id: 'e-prev', section: 'billing', type: 'originium', name: '지난달 트럭', amount: 93000, date: prevDate, note: '지난 픽업' },
+        { id: 'e-old', section: 'billing', type: 'pack', name: '작년 3월 패키지', amount: 20000, date: olderDate },
       ],
     }));
 
     render(<App />);
-    expect(await screen.findByRole('button', { name: '이번 달 월정액 수정' })).toBeTruthy();
+    const logPanel = await screen.findByLabelText('결제 로그');
+
+    // 기본은 '월별' 모드 → 1~12월 버튼이 모두 보이고 이번 달 기록만 표시
+    const monthGrid = within(logPanel).getByRole('group', { name: `${year}년 월 선택` });
+    expect(within(monthGrid).getAllByRole('button')).toHaveLength(12);
+    expect(screen.getByRole('button', { name: '이번 달 월정액 수정' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '지난달 트럭 수정' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: '이전 달' }));
+    // 1~12월 그리드에서 지난달을 바로 클릭해 이동
+    if (prevYear === year) {
+      fireEvent.click(within(monthGrid).getByRole('button', { name: new RegExp(`${prevYear}년 ${prevMon}월`) }));
+    } else {
+      fireEvent.click(within(logPanel).getByRole('button', { name: '이전 연도' }));
+      const prevGrid = within(logPanel).getByRole('group', { name: `${prevYear}년 월 선택` });
+      fireEvent.click(within(prevGrid).getByRole('button', { name: new RegExp(`${prevYear}년 ${prevMon}월`) }));
+    }
     expect(screen.getByRole('button', { name: '지난달 트럭 수정' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '이번 달 월정액 수정' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: '전체 기간' }));
-    const logPanel = screen.getByLabelText('결제 로그');
-    fireEvent.click(within(logPanel).getByRole('button', { name: new RegExp(`${prevYear}년 ${prevMon}월`) }));
-    expect(screen.getByRole('button', { name: '지난달 트럭 수정' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: '이번 달 월정액 수정' })).toBeNull();
+    // 이전 연도 버튼 → 작년 3월 기록 확인
+    if (prevYear === year) {
+      fireEvent.click(within(logPanel).getByRole('button', { name: '이전 연도' }));
+    }
+    const olderGrid = within(logPanel).getByRole('group', { name: `${olderYear}년 월 선택` });
+    fireEvent.click(within(olderGrid).getByRole('button', { name: new RegExp(`${olderYear}년 3월`) }));
+    expect(screen.getByRole('button', { name: '작년 3월 패키지 수정' })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: '이번 달' }));
+    // '전체 기간' 클릭 → 1~12월 그리드는 숨겨지고 모든 달 기록이 그룹으로 표시
+    fireEvent.click(within(logPanel).getByRole('button', { name: '전체 기간' }));
+    expect(within(logPanel).queryByRole('group', { name: /년 월 선택/ })).toBeNull();
+    expect(screen.getByRole('button', { name: '이번 달 월정액 수정' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '지난달 트럭 수정' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '작년 3월 패키지 수정' })).toBeTruthy();
+
+    // '월별' 다시 클릭 → 1~12월 그리드 재표시, 검색은 전체 기간 대상 동작
+    fireEvent.click(within(logPanel).getByRole('button', { name: '월별' }));
+    expect(within(logPanel).getByRole('group', { name: /년 월 선택/ })).toBeTruthy();
     fireEvent.change(screen.getByLabelText('항목명·픽업 메모 검색'), { target: { value: '지난 픽업' } });
     expect(screen.getByRole('button', { name: '지난달 트럭 수정' })).toBeTruthy();
   });
