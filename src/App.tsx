@@ -32,6 +32,8 @@ type ShopItem = {
 };
 
 const QUICK_SHOP: readonly ShopItem[] = [
+  { id: 'monthly', type: 'monthly', label: '월정액', name: '월정액', amount: 5900, tag: 'SUB' },
+  { id: 'pass', type: 'pass', label: '프로토콜 통행증', name: '프로토콜 통행증', amount: 12000, tag: 'PASS' },
   { id: 'starter', type: 'pack', label: '장비 특가 패키지', name: '장비 특가 패키지', amount: 1200, tag: '1X' },
   { id: 'weapon', type: 'pack', label: '스페셜 무기고', name: '스페셜 무기고 패키지', amount: 18000, tag: 'WPN' },
   { id: 'headhunt', type: 'pack', label: '헤드헌팅 조합', name: '헤드헌팅 조합', amount: 20000, tag: 'PICKUP' },
@@ -66,9 +68,36 @@ const formatLogDate = (date: string, currentYear: number) => {
 };
 
 const themeKey = 'spendlog_theme';
+const periodPrefsKey = 'spendlog_period_prefs';
+type PeriodPref = { monthFilter: string | null; lastMonthPick: string };
+type PeriodPrefs = Record<SpendSection, PeriodPref>;
+
 const savedTheme = (): 'light' | 'dark' => {
   try { return localStorage.getItem(themeKey) === 'dark' ? 'dark' : 'light'; } catch { return 'light'; }
 };
+const isValidMonth = (value: unknown, maxMonth: string): value is string =>
+  typeof value === 'string' && /^\d{4}-\d{2}$/.test(value) && value >= '2000-01' && value <= maxMonth;
+function savedPeriodPrefs(): PeriodPrefs {
+  const current = monthKey(seoulToday());
+  const fallback = (): PeriodPref => ({ monthFilter: current, lastMonthPick: current });
+  try {
+    const raw = localStorage.getItem(periodPrefsKey);
+    if (!raw) return { billing: fallback(), goods: fallback() };
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return { billing: fallback(), goods: fallback() };
+    const parseOne = (item: unknown): PeriodPref => {
+      if (!item || typeof item !== 'object') return fallback();
+      const obj = item as Record<string, unknown>;
+      const last = isValidMonth(obj.lastMonthPick, current) ? obj.lastMonthPick : current;
+      const mf = obj.monthFilter === null ? null : (isValidMonth(obj.monthFilter, current) ? obj.monthFilter : last);
+      return { monthFilter: mf, lastMonthPick: last };
+    };
+    const rec = parsed as Record<string, unknown>;
+    return { billing: parseOne(rec.billing), goods: parseOne(rec.goods) };
+  } catch {
+    return { billing: fallback(), goods: fallback() };
+  }
+}
 const errorMessage = (e: unknown, fallback: string) => e instanceof Error ? e.message : fallback;
 
 function Icon({ name }: { name: string }) { return <i className={`ti ${name}`} aria-hidden="true" />; }
@@ -166,8 +195,7 @@ export default function App() {
   const [presetForm, setPresetForm] = useState<{ type: GoodsType; name: string; amount: number }>({ type: 'acrylic', name: '', amount: 0 });
   const presetNameRef = useRef<HTMLInputElement>(null);
   const [capInput, setCapInput] = useState(0);
-  const [monthFilter, setMonthFilter] = useState<string | null>(() => monthKey(seoulToday()));
-  const [lastMonthPick, setLastMonthPick] = useState<string>(() => monthKey(seoulToday()));
+  const [periodPrefs, setPeriodPrefs] = useState<PeriodPrefs>(savedPeriodPrefs);
   const [typeFilter, setTypeFilter] = useState<SpendType | 'all'>('all');
   const [query, setQuery] = useState('');
   const [toast, setToast] = useState('');
@@ -204,6 +232,10 @@ export default function App() {
     document.body.dataset.theme = theme;
     try { localStorage.setItem(themeKey, theme); } catch { /* 현재 화면 테마만 유지 */ }
   }, [theme]);
+
+  useEffect(() => {
+    try { localStorage.setItem(periodPrefsKey, JSON.stringify(periodPrefs)); } catch { /* 현재 화면 상태만 유지 */ }
+  }, [periodPrefs]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setModal(null); setError(''); setMenuOpen(false); } };
@@ -270,8 +302,7 @@ export default function App() {
     sectionEntries.filter(e => recentMonths.includes(monthKey(e.date))).reduce((sum, e) => sum + e.amount, 0) / 6,
   );
 
-  const thisMonthMonthly = !isGoods ? (thisMonthEntries.find(e => e.type === 'monthly') ?? null) : null;
-  const thisMonthPass = !isGoods ? (thisMonthEntries.find(e => e.type === 'pass') ?? null) : null;
+  const { monthFilter, lastMonthPick } = periodPrefs[section];
 
   const capRatio = activeCap ? thisMonthTotal / activeCap : 0;
   const capPct = activeCap ? Math.round(capRatio * 100) : 0;
@@ -298,15 +329,18 @@ export default function App() {
     }
   }
 
-  const selectMonth = (month: string) => {
-    setMonthFilter(month);
-    setLastMonthPick(month);
+  const setSectionMonth = (target: SpendSection, next: string | null) => {
+    setPeriodPrefs(prev => ({
+      ...prev,
+      [target]: {
+        monthFilter: next,
+        lastMonthPick: next ?? prev[target].lastMonthPick,
+      },
+    }));
   };
 
-  const pickMonth = (month: string | null) => {
-    if (month === null) setMonthFilter(null);
-    else selectMonth(month);
-  };
+  const selectMonth = (month: string) => setSectionMonth(section, month);
+  const pickMonth = (month: string | null) => setSectionMonth(section, month);
 
   const shiftYear = (diff: number) => {
     if (!monthFilter) return;
@@ -432,15 +466,6 @@ export default function App() {
     }
   }
 
-  async function quickLogRoutine(type: 'monthly' | 'pass', name: string, amount: number) {
-    if (await run(
-      () => api.addEntry({ section: 'billing', type, name, amount, date: now }),
-      `${name} ${money(amount)}을 기록했어요`,
-    )) {
-      if (monthFilter !== null && monthFilter !== thisMonth) selectMonth(thisMonth);
-    }
-  }
-
   async function saveEntry(event: FormEvent) {
     event.preventDefault();
     if (!form.name.trim() || !Number.isSafeInteger(form.amount) || form.amount <= 0 || !form.date) {
@@ -464,7 +489,10 @@ export default function App() {
       : (payload.section === 'goods' ? '굿즈 기록을 추가했어요' : '결제 기록을 추가했어요');
     if (await run(() => editing ? api.updateEntry(editing.id, payload) : api.addEntry(payload), toastMsg)) {
       if (movedSection) { setSection(payload.section); setTypeFilter('all'); }
-      if (monthFilter && monthFilter !== monthKey(payload.date)) selectMonth(monthKey(payload.date));
+      const targetPref = periodPrefs[payload.section];
+      if (targetPref.monthFilter && targetPref.monthFilter !== monthKey(payload.date)) {
+        setSectionMonth(payload.section, monthKey(payload.date));
+      }
       if (!movedSection && typeFilter !== 'all' && typeFilter !== payload.type) setTypeFilter('all');
       if (trimmedQuery && !`${payload.name} ${payload.note ?? ''}`.toLowerCase().includes(trimmedQuery.toLowerCase())) {
         setQuery('');
@@ -752,77 +780,36 @@ export default function App() {
             </div>
           </section>
         ) : (
-          <section className="panel quick-panel" aria-label="고정 과금 및 상점 빠른 기록">
+          <section className="panel quick-panel" aria-label="상점 빠른 기록">
             <div className="panel-head compact">
               <div>
-                <span className="kicker" aria-hidden="true">MONTHLY PROTOCOL // {thisMonth}</span>
-                <h2 className="panel-title">이번 달 고정 과금</h2>
+                <span className="kicker" aria-hidden="true">QUICK STORE // BILLING</span>
+                <h2 className="panel-title">빠른 기록</h2>
               </div>
             </div>
-
-            <div className="routine-grid">
-              <div className={`routine-card ${thisMonthMonthly ? 'done' : ''}`}>
-                <div className="routine-top">
-                  <span className="routine-name"><Icon name="ti-calendar" />월정액</span>
-                  <span className="routine-status">{thisMonthMonthly ? '결제 완료' : '미결제'}</span>
-                </div>
-                <div className="routine-bottom">
-                  <span className="routine-price">5,900원</span>
-                  {thisMonthMonthly
-                    ? <button type="button" className="routine-btn ghost" onClick={() => openEntry(thisMonthMonthly)}>
-                        {formatLogDate(thisMonthMonthly.date, currentYear)} 기록
-                      </button>
-                    : <button type="button" className="routine-btn" disabled={locked}
-                        onClick={() => void quickLogRoutine('monthly', '월정액', 5900)}>바로 기록</button>}
-                </div>
-              </div>
-
-              <div className={`routine-card ${thisMonthPass ? 'done' : ''}`}>
-                <div className="routine-top">
-                  <span className="routine-name"><Icon name="ti-ticket" />프로토콜 통행증</span>
-                  <span className="routine-status">{thisMonthPass ? '결제 완료' : '미결제'}</span>
-                </div>
-                <div className="routine-bottom">
-                  <span className="routine-price">12,000원</span>
-                  {thisMonthPass
-                    ? <button type="button" className="routine-btn ghost" onClick={() => openEntry(thisMonthPass)}>
-                        {formatLogDate(thisMonthPass.date, currentYear)} 기록
-                      </button>
-                    : <button type="button" className="routine-btn" disabled={locked}
-                        onClick={() => void quickLogRoutine('pass', '프로토콜 통행증', 12000)}>바로 기록</button>}
-                </div>
-              </div>
-            </div>
-
-            <div className="store-section">
-              <div className="panel-head compact">
-                <h2 className="panel-subtitle">상점 빠른 기록</h2>
-                <span className="kicker" aria-hidden="true">QUICK STORE</span>
-              </div>
-              <div className="store-grid">
-                {QUICK_SHOP.map(item => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className="store-btn"
-                    disabled={locked}
-                    onClick={() => openEntry(null, { section: 'billing', type: item.type, name: item.name, amount: item.amount })}
-                  >
-                    <span className="store-top">
-                      <span className="store-tag">{item.tag}</span>
-                      <span className="store-price">{money(item.amount)}</span>
-                    </span>
-                    <span className="store-name">{item.label}</span>
-                  </button>
-                ))}
-                <button type="button" className="store-btn custom" disabled={locked} onClick={() => openEntry()}>
+            <div className="store-grid">
+              {QUICK_SHOP.map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="store-btn"
+                  disabled={locked}
+                  onClick={() => openEntry(null, { section: 'billing', type: item.type, name: item.name, amount: item.amount })}
+                >
                   <span className="store-top">
-                    <span className="store-tag">CUSTOM</span>
-                    <Icon name="ti-plus" />
+                    <span className="store-tag">{item.tag}</span>
+                    <span className="store-price">{money(item.amount)}</span>
                   </span>
-                  <span className="store-name">직접 금액 입력</span>
+                  <span className="store-name">{item.label}</span>
                 </button>
-              </div>
+              ))}
+              <button type="button" className="store-btn custom" disabled={locked} onClick={() => openEntry()}>
+                <span className="store-top">
+                  <span className="store-tag">CUSTOM</span>
+                  <Icon name="ti-plus" />
+                </span>
+                <span className="store-name">직접 금액 입력</span>
+              </button>
             </div>
           </section>
         )}
@@ -835,7 +822,7 @@ export default function App() {
               <h2 className="panel-title">{isGoods ? '월별 굿즈 추이' : '월별 과금 추이'}</h2>
             </div>
             {monthFilter
-              ? <button type="button" className="link-btn" onClick={() => setMonthFilter(null)}>전체 기간 보기</button>
+              ? <button type="button" className="link-btn" onClick={() => pickMonth(null)}>전체 기간 보기</button>
               : <span className="panel-hint">막대를 눌러 월별 필터</span>}
           </div>
           <MonthlyTrend entries={sectionEntries} activeMonth={monthFilter} monthlyCap={activeCap} onPick={pickMonth} />
@@ -868,7 +855,7 @@ export default function App() {
                   type="button"
                   className={`period-tab ${monthFilter !== null ? 'active' : ''}`}
                   aria-pressed={monthFilter !== null}
-                  onClick={() => setMonthFilter(lastMonthPick)}
+                  onClick={() => pickMonth(lastMonthPick)}
                 >
                   월별
                 </button>
@@ -876,7 +863,7 @@ export default function App() {
                   type="button"
                   className={`period-tab ${monthFilter === null ? 'active' : ''}`}
                   aria-pressed={monthFilter === null}
-                  onClick={() => setMonthFilter(null)}
+                  onClick={() => pickMonth(null)}
                 >
                   전체 기간
                 </button>
@@ -974,7 +961,7 @@ export default function App() {
                         {formatMonthHeading(latestEntryMonth)} 보기
                       </button>
                     )}
-                    <button type="button" className="btn btn-outline" onClick={() => setMonthFilter(null)}>전체 기간 보기</button>
+                    <button type="button" className="btn btn-outline" onClick={() => pickMonth(null)}>전체 기간 보기</button>
                   </>
                 ) : (
                   <button type="button" className="btn btn-outline" onClick={() => openEntry()} disabled={locked}>

@@ -154,10 +154,6 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .routine-card.done .routine-status{background:var(--ink);color:var(--accent)}
 .routine-bottom{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .routine-price{font-family:var(--mono);font-size:13px;font-weight:500;color:var(--t2)}
-.routine-btn{height:28px;padding:0 10px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink);border-radius:2px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background .12s,color .12s,border-color .12s}
-.routine-btn:hover:not(:disabled){background:var(--ink);color:var(--accent);border-color:var(--ink)}
-.routine-btn.ghost{background:none;border-color:var(--rule);color:var(--t2);font-family:var(--mono);font-size:11px;font-weight:500}
-.routine-btn.ghost:hover{border-color:var(--ink);color:var(--ink)}
 
 .store-section{padding-top:14px;border-top:1px solid var(--rule)}
 .store-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
